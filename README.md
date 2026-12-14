@@ -1,0 +1,2 @@
+# KHACK_STAR_DYNAMITE
+Official KHACK repository for Team STAR_DYNAMITE
