@@ -5,6 +5,7 @@ A message is the worker's own word. A receipt photo is kept with the record and 
 same rules as one uploaded in the app. Nothing here treats a message as proof of payment.
 """
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -12,14 +13,16 @@ import re
 import secrets
 import uuid
 from dataclasses import dataclass, fields
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Protocol
-from uuid import UUID
+from uuid import UUID, uuid5
+from zoneinfo import ZoneInfo
 
 from psycopg import Connection
 from psycopg.rows import class_row
 
+from app.core.config import Settings
 from app.core.errors import Problem
 from app.ingestion.documents.receipt_file import (
     ReaderBusy,
@@ -37,8 +40,20 @@ from app.ingestion.whatsapp.message_parser import (
 from app.schemas.account import NOTICE_VERSION
 from app.schemas.receipt import ReceiptReading
 from app.schemas.records import Receipt, Record, Transaction, Version
-from app.services import files
-from app.services.sync import _merge, lock_worker, mark_changed
+from app.schemas.stage1 import (
+    AllocationInput,
+    CaptureEnvelope,
+    CounterpartyInput,
+    ExpenseCaptureCreate,
+    MovementCaptureCreate,
+    PaymentInput,
+    WorkCaptureCreate,
+    WorkLineInput,
+    WorkPaymentCreate,
+)
+from app.services import files, stage1
+from app.services.service_matching import match_service
+from app.services.sync import _merge, load_records, lock_worker, mark_changed
 from app.services.whatsapp_client import MediaProblem
 from app.services.whatsapp_texts import TEXTS
 
@@ -60,9 +75,17 @@ KINDS = {
 METHODS = ("CASH", "UPI", "BANK")
 # No I, L, O or U, the same letters as the app uses.
 LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+INDIA = ZoneInfo("Asia/Kolkata")
 _LINK = re.compile(r"^\s*link\s*(\d{6})\s*$", re.IGNORECASE)
 _SAVE = {"save", "yes", "ok", "சேமி", "ஆம்", "सेव", "हाँ"}
 _CANCEL = {"cancel", "no", "stop", "ரத்து", "இல்லை", "रद्द", "नहीं"}
+_UNRECEIVED = re.compile(
+    r"\b(?:not\s+paid(?:\s+yet)?|not\s+received|unpaid|will\s+(?:pay|send|transfer|give)|"
+    r"pay\s+later|payment\s+later|next\s+week|tomorrow|still\s+owed|yet\s+to\s+pay|"
+    r"பணம்\s*தரவில்லை|இன்னும்\s*தரவில்லை|தருவாங்க|கொடுப்பார்கள்|பாக்கி\s*பின்னர்|"
+    r"अभी\s+तक\s+नहीं\s+दिया|बाद\s+में\s+देंगे|अगले\s+हफ्ते)\b",
+    re.IGNORECASE,
+)
 
 
 class Sender(Protocol):
@@ -182,6 +205,7 @@ class Draft:
     read_outcome: str | None
     transaction_id: UUID | None
     updated_at: datetime
+    source_text: str | None
 
 
 @dataclass
@@ -210,6 +234,7 @@ def handle(
     files_root: Path,
     message: dict,
     today: date,
+    settings: Settings | None = None,
 ) -> None:
     """Answers one message. Every outcome sends the worker exactly one reply, or a question."""
     wa_id = str(message.get("from", ""))
@@ -237,12 +262,16 @@ def handle(
     with connection.transaction():
         lock_worker(connection, context.worker)
         draft = _open_draft(connection, context.worker)
+        if draft is None and kind == "text" and _answer_account_query(context, text.strip()):
+            return
         if kind == "interactive":
             _answer_button(context, draft, message.get("interactive") or {})
         elif kind == "text":
             _answer_text(context, draft, text.strip()[:500], message)
         elif kind in ("image", "document"):
             _answer_photo(context, draft, message)
+        elif kind == "audio":
+            _answer_voice(context, draft, message, settings)
         else:
             context.say("unsupported")
 
@@ -297,6 +326,61 @@ def _new_draft(context: Context, previous: Draft | None, message: dict, **values
     return _update(context, draft, **values) if values else draft
 
 
+def _answer_account_query(context: Context, text: str) -> bool:
+    """Read-only account commands. All queries are scoped to the linked worker."""
+    command = " ".join(text.casefold().split())
+    if command in {"pending", "dues", "balance", "பாக்கி", "நிலுவை", "बकाया"}:
+        items = stage1.list_receivables(context.connection, context.worker)
+        if not items:
+            context.say("no_pending")
+            return True
+        lines = [context.text("pending_header")]
+        for item in items[:5]:
+            who = item.counterparty_name or context.text("unknown_person")
+            amount = (
+                rupees(item.outstanding_paise)
+                if item.outstanding_paise is not None
+                else context.text("amount_unknown")
+            )
+            lines.append(f"• {who}: {item.description} — {amount}")
+        context.sender.send(_text(context.wa_id, "\n".join(lines)))
+        return True
+    if command in {"receipts", "income", "received", "வரவு", "आय"}:
+        (total,) = context.connection.execute(
+            """select coalesce(sum(amount_paise), 0) from payment_claims
+               where worker_id = %s and reported_status = 'REPORTED_RECEIVED'
+                 and financial_class = 'WORK_INCOME'""",
+            (context.worker,),
+        ).fetchone()
+        rows = context.connection.execute(
+            """select distinct on (p.id) p.amount_paise, p.payment_method, p.paid_at
+               from payment_claims p where p.worker_id = %s
+                 and p.reported_status = 'REPORTED_RECEIVED' and p.financial_class = 'WORK_INCOME'
+               order by p.id, p.paid_at desc nulls last""",
+            (context.worker,),
+        ).fetchall()
+        recent = sorted(rows, key=lambda row: row[2] or datetime.min.replace(tzinfo=UTC), reverse=True)[:5]
+        lines = [context.text("receipts_header", amount=rupees(total))]
+        lines.extend(
+            f"• {rupees(row[0])} · {context.text(row[1] if row[1] in METHODS else 'OTHER')}"
+            for row in recent
+        )
+        context.sender.send(_text(context.wa_id, "\n".join(lines)))
+        return True
+    if command in {"inbox", "actions", "செயல்கள்", "कार्रवाई"}:
+        (count,) = context.connection.execute(
+            """select count(*) from income_inbox_actions where worker_id = %s
+               and status in ('OPEN', 'IN_PROGRESS')""",
+            (context.worker,),
+        ).fetchone()
+        context.say("inbox_empty" if count == 0 else "inbox_count", count=str(count))
+        return True
+    if command in {"help", "உதவி", "मदद"}:
+        context.say("help")
+        return True
+    return False
+
+
 # Answers ---------------------------------------------------------------------------------------
 
 
@@ -315,12 +399,16 @@ def _facts_values(facts: MessageFacts, today: date) -> dict:
     }
     if facts.part_payment:
         values["part_payment"] = True
-    values.setdefault("occurred_on", today)
     return values
 
 
 def _answer_text(context: Context, draft: Draft | None, text: str, message: dict) -> None:
     lowered = text.lower()
+    if _UNRECEIVED.search(text):
+        if draft:
+            _drop(context, draft)
+        context.say("pending_not_receipt")
+        return
     if lowered in _SAVE:
         if draft:
             _try_save(context, draft)
@@ -345,8 +433,44 @@ def _answer_text(context: Context, draft: Draft | None, text: str, message: dict
         return
     if draft:
         context.say("replaced")
-    new = _new_draft(context, draft, message, **_facts_values(facts, context.today))
+    new = _new_draft(
+        context, draft, message, source_text=text[:12000],
+        **_facts_values(facts, context.today),
+    )
     _ask_next(context, new, several=facts.several_amounts)
+
+
+def _answer_voice(context: Context, draft: Draft | None, message: dict, settings: Settings | None) -> None:
+    if settings is None:
+        context.say("voice_failed")
+        return
+    audio = message.get("audio") or {}
+    mime = str(audio.get("mime_type") or "audio/ogg").split(";")[0].lower()
+    extension = {
+        "audio/ogg": ".ogg", "audio/opus": ".ogg", "audio/mp4": ".m4a",
+        "audio/mpeg": ".mp3", "audio/aac": ".aac", "audio/wav": ".wav",
+        "audio/flac": ".flac",
+    }.get(mime)
+    if not extension:
+        context.say("voice_failed")
+        return
+    try:
+        data = context.sender.media(str(audio.get("id", "")))
+        from app.services.local_asr import transcribe_audio
+
+        result = asyncio.run(transcribe_audio(data, f"whatsapp-voice{extension}", settings))
+    except Problem:
+        context.say("voice_failed")
+        return
+    except (MediaProblem, RuntimeError, ValueError):
+        context.say("voice_failed")
+        return
+    transcript = str(result.get("transcript", "")).strip()
+    if not transcript:
+        context.say("voice_failed")
+        return
+    context.sender.send(_text(context.wa_id, f"{context.text('transcript')}: {transcript[:800]}"))
+    _answer_text(context, draft, transcript[:500], message)
 
 
 def _correction(context: Context, draft: Draft, text: str) -> dict | None:
@@ -382,8 +506,13 @@ def _answer_button(context: Context, draft: Draft | None, interactive: dict) -> 
     if draft is None or str(draft.id) != draft_id:
         context.say("nothing_open")
         return
-    if action == "save":
+    if action in {"save", "new"}:
         _try_save(context, draft)
+    elif action == "settle":
+        try:
+            _try_settle(context, draft, UUID(value))
+        except ValueError:
+            context.say("nothing_open")
     elif action == "drop":
         _drop(context, draft)
         context.say("dropped")
@@ -447,7 +576,7 @@ def _answer_photo(context: Context, draft: Draft | None, message: dict) -> None:
         "read_reference": reading.reference,
         "read_outcome": "SUCCESS" if reading.outcome == "SUCCESS" else "UNKNOWN",
         "amount_paise": reading.amount_paise,
-        "occurred_on": reading.paid_on or context.today,
+        "occurred_on": reading.paid_on,
         "payment_method": reading.method if reading.outcome == "SUCCESS" else None,
         "direction": {True: "IN", False: "OUT"}.get(reading.received),
         "customer_name": (reading.payer if reading.received else reading.payee) or None,
@@ -459,7 +588,7 @@ def _answer_photo(context: Context, draft: Draft | None, message: dict) -> None:
         several = facts.several_amounts and not values["amount_paise"]
         said = _facts_values(facts, context.today)
         if "occurred_on" not in facts.said:
-            said.pop("occurred_on")
+            said.pop("occurred_on", None)
         for name, value in said.items():
             if name == "amount_paise" and values["amount_paise"] not in (None, value):
                 values.update(conflict="AMOUNT", conflict_paise=value)
@@ -553,6 +682,41 @@ def _ask_next(context: Context, draft: Draft, several: bool = False) -> None:
         rows = [(f"kind:{draft_id}:{one}", context.text(one)) for one in KINDS[draft.direction]]
         context.sender.send(_list(wa_id, context.text("ask_kind"), context.text("choose"), rows))
     else:
+        open_matches = _matching_open_work(context, draft)
+        if (
+            draft.direction == "IN"
+            and draft.category == "WORK_INCOME"
+            and draft.customer_name
+            and open_matches
+        ):
+            summary = _summary(context, draft) + "\n\n" + context.text(
+                "open_balance_choice", person=draft.customer_name
+            )
+            if len(open_matches) == 1:
+                work = open_matches[0]
+                context.sender.send(_buttons(
+                    wa_id,
+                    summary,
+                    [
+                        (f"settle:{draft_id}:{work.work_event_id}", context.text("settle_open")),
+                        (f"new:{draft_id}", context.text("new_work")),
+                        (f"drop:{draft_id}", context.text("cancel")),
+                    ],
+                ))
+            else:
+                choices = [
+                    (
+                        f"settle:{draft_id}:{work.work_event_id}",
+                        f"{rupees(work.outstanding_paise or 0)} · {work.description}"[:24],
+                    )
+                    for work in open_matches[:8]
+                ]
+                choices.extend([
+                    (f"new:{draft_id}", context.text("new_work")),
+                    (f"drop:{draft_id}", context.text("cancel")),
+                ])
+                context.sender.send(_list(wa_id, summary, context.text("choose"), choices))
+            return
         context.sender.send(
             _buttons(
                 wa_id,
@@ -587,25 +751,165 @@ def _summary(context: Context, draft: Draft) -> str:
     return "\n".join(lines)[:1024]
 
 
-def _try_save(context: Context, draft: Draft) -> None:
-    if _next_step(draft) != "check":
-        _ask_next(context, draft)
+def _matching_open_work(context: Context, draft: Draft):
+    if not draft.customer_name:
+        return []
+    return [
+        item for item in stage1.list_receivables(context.connection, context.worker)
+        if item.counterparty_name
+        and item.counterparty_name.casefold() == draft.customer_name.casefold()
+        and (item.outstanding_paise is None or item.outstanding_paise > 0)
+    ]
+
+
+def _try_settle(context: Context, draft: Draft, work_id: UUID) -> None:
+    if (
+        _next_step(draft) != "check"
+        or draft.direction != "IN"
+        or draft.category != "WORK_INCOME"
+        or draft.amount_paise is None
+        or draft.payment_method is None
+    ):
+        context.say("nothing_open")
         return
-    record_id = save_draft(context.connection, context.files_root, draft)
-    _update(context, draft, status="SAVED", transaction_id=record_id)
+    if not any(item.work_event_id == work_id for item in _matching_open_work(context, draft)):
+        context.say("nothing_open")
+        return
+    stable_id = lambda suffix: uuid5(draft.id, f"kanakku-whatsapp:settlement:{work_id}:{suffix}")
+    paid_at = (
+        datetime.combine(draft.occurred_on, time.min, tzinfo=INDIA).astimezone(UTC)
+        if draft.occurred_on else None
+    )
+    envelope = CaptureEnvelope(
+        client_request_id=stable_id("capture"),
+        source_type="WHATSAPP",
+        source_record_reference=draft.message_id,
+        language=context.language,
+        captured_at=draft.received_at,
+        content_text=(draft.source_text or draft.description or "WhatsApp balance settlement")[:4000],
+        raw_content_reference=f"whatsapp://message/{draft.message_id}"[:500],
+        parsed_candidate={
+            "amount_paise": draft.amount_paise,
+            "payment_method": draft.payment_method,
+            "customer_name": draft.customer_name,
+            "target_work_event_id": str(work_id),
+            "worker_confirmed": True,
+            "confirmation_method": "WHATSAPP_SETTLEMENT_SELECTION",
+        },
+        unresolved_fields=[],
+    )
+    payment = PaymentInput(
+        id=stable_id("payment"), amount_paise=draft.amount_paise,
+        payment_method=draft.payment_method if draft.payment_method in {"CASH", "UPI", "BANK"} else "UNKNOWN",
+        claim_kind="RECEIPT", financial_class="WORK_INCOME",
+        reported_status="REPORTED_RECEIVED", paid_at=paid_at,
+        reference=draft.read_reference,
+    )
+    try:
+        result = stage1.add_payment_to_work(
+            context.connection, draft.worker_id, work_id,
+            WorkPaymentCreate(envelope=envelope, payment=payment, allocated_paise=draft.amount_paise),
+        )
+    except Problem as error:
+        if error.code == "OVERPAYMENT_REVIEW":
+            context.say("settlement_exceeds_balance")
+            return
+        raise
+    legacy_id = result.legacy_transaction_ids[0] if result.legacy_transaction_ids else None
+    legacy_id = legacy_id or _save_legacy_projection(
+        context.connection, context.files_root, draft, None,
+        datetime.now(UTC), "".join(secrets.choice(LETTERS) for _ in range(8)),
+        direction="IN",
+    )
+    if draft.fingerprint and draft.file_name and draft.read_outcome:
+        receipt = Receipt(
+            fingerprint=draft.fingerprint, file_name=draft.file_name,
+            read_amount_paise=draft.read_amount_paise, read_paid_on=draft.read_paid_on,
+            read_reference=draft.read_reference, read_outcome=draft.read_outcome,
+            added_at=datetime.now(UTC),
+        )
+        evidence = (context.files_root / str(draft.worker_id) / receipt.fingerprint).read_bytes()
+        stage1.attach_evidence(
+            context.connection, context.files_root, draft.worker_id, evidence,
+            receipt.file_name, "PAYMENT_CLAIM", payment.id, 1,
+            f"WhatsApp receipt OCR observation; amount={receipt.read_amount_paise}; reference={receipt.read_reference or 'unavailable'}; outcome={receipt.read_outcome}",
+        )
+        [legacy] = load_records(context.connection, draft.worker_id, [legacy_id])
+        _merge(context.connection, draft.worker_id, legacy.model_copy(update={"receipt": receipt}))
+        mark_changed(context.connection, draft.worker_id, legacy_id)
+        files.save(context.connection, context.files_root, draft.worker_id, receipt.fingerprint, evidence)
+    _update(context, draft, status="SAVED", transaction_id=legacy_id)
     public_id = context.connection.execute(
         "select public_id from transactions where worker_id = %s and id = %s",
-        (draft.worker_id, record_id),
+        (draft.worker_id, legacy_id),
     ).fetchone()[0]
     context.sender.send(_text(context.wa_id, context.text("saved", id=public_id)))
 
 
-def save_draft(connection: Connection, files_root: Path, draft: Draft) -> UUID:
-    """Adds the record, through the same merge the phones use. The caller holds the worker lock."""
+def _try_save(context: Context, draft: Draft) -> None:
+    if _next_step(draft) != "check":
+        _ask_next(context, draft)
+        return
+    try:
+        record_id = save_draft(context.connection, context.files_root, draft, language=context.language)
+    except Problem as error:
+        if error.code == "WHATSAPP_STREAM_REQUIRED":
+            context.say("stream_required")
+            return
+        raise
+    _update(context, draft, status="SAVED", transaction_id=record_id)
+    public_id = context.connection.execute(
+        "select public_id from transactions where worker_id = %s and id = %s",
+        (draft.worker_id, record_id),
+    ).fetchone()
+    if public_id:
+        context.sender.send(_text(context.wa_id, context.text("saved", id=public_id[0])))
+    else:
+        context.sender.send(_text(context.wa_id, context.text("saved_canonical")))
+
+
+def save_draft(connection: Connection, files_root: Path, draft: Draft, *, language: str | None = None) -> UUID:
+    """Commit a reviewed WhatsApp draft through the canonical Stage 1 services.
+
+    A legacy transaction is retained only as the existing mobile sync projection; Stage 2 reads
+    the canonical claim and outbox event. Non-work money is never turned into work income.
+    The caller holds the worker lock and the surrounding webhook transaction.
+    """
     now = datetime.now(UTC)
     now = now.replace(microsecond=now.microsecond // 1000 * 1000)
     code = "".join(secrets.choice(LETTERS) for _ in range(8))
-    record_id = uuid.uuid4()
+    stable_id = lambda suffix: uuid5(draft.id, f"kanakku-whatsapp:{suffix}")
+    happened_at = (
+        datetime.combine(draft.occurred_on, time.min, tzinfo=INDIA).astimezone(UTC)
+        if draft.occurred_on
+        else None
+    )
+    envelope = CaptureEnvelope(
+        client_request_id=stable_id("capture"),
+        source_type="WHATSAPP",
+        source_record_reference=draft.message_id,
+        language=language,
+        captured_at=draft.received_at,
+        content_text=(draft.source_text or draft.description or "WhatsApp financial entry")[:4000],
+        raw_content_reference=f"whatsapp://message/{draft.message_id}"[:500],
+        parsed_candidate={
+            "amount_paise": draft.amount_paise,
+            "direction": draft.direction,
+            "payment_method": draft.payment_method,
+            "category": draft.category,
+            "customer_name": draft.customer_name,
+            "description": draft.description,
+            "source_text": draft.source_text,
+            "worker_confirmed": True,
+            "confirmation_method": "WHATSAPP_SAVE_ACTION",
+        },
+        unresolved_fields=(
+            ["agreed_work_value"]
+            if draft.direction == "IN" and draft.category == "WORK_INCOME"
+            else []
+        ),
+    )
+    legacy_id: UUID | None = None
     receipt = None
     if draft.fingerprint and draft.file_name and draft.read_outcome:
         receipt = Receipt(
@@ -617,52 +921,184 @@ def save_draft(connection: Connection, files_root: Path, draft: Draft) -> UUID:
             read_outcome=draft.read_outcome,
             added_at=now,
         )
-    record = Record(
-        transaction=Transaction(
-            id=record_id,
-            public_id=f"KNK-{code[:4]}-{code[4:]}",
-            direction=draft.direction,
-            source="WHATSAPP",
-            recorded_at=now,
-        ),
-        versions=[
-            Version(
-                version=1,
+    if draft.direction == "IN" and draft.category == "WORK_INCOME":
+        if draft.amount_paise is None or draft.payment_method is None:
+            raise Problem(422, "WHATSAPP_DRAFT_INCOMPLETE", "Confirm an amount and payment method first.")
+        streams = connection.execute(
+            "select id, occupation_code from income_streams where worker_id = %s and archived_at is null order by created_at, id",
+            (draft.worker_id,),
+        ).fetchall()
+        service_rows = connection.execute(
+            """select id, income_stream_id, label, aliases from worker_services
+               where worker_id = %s and income_stream_id = any(%s) order by id""",
+            (draft.worker_id, [row[0] for row in streams]),
+        ).fetchall() if streams else []
+        matched_service, _match_kind = match_service(
+            draft.description,
+            [(row[0], row[2], row[3]) for row in service_rows],
+        )
+        matched_stream = next((row[0] for row in service_rows if row[0] == matched_service), None)
+        if matched_service and service_rows:
+            matched_stream = next(row[1] for row in service_rows if row[0] == matched_service)
+        if matched_stream is None and len(streams) == 1:
+            matched_stream = streams[0][0]
+        if matched_stream is None:
+            raise Problem(422, "WHATSAPP_STREAM_REQUIRED", "Choose one matching income stream in the KANAKKU app before saving this WhatsApp entry.")
+        service = next((row for row in service_rows if row[0] == matched_service), None)
+        line_id, payment_id = stable_id("work-line"), stable_id("payment")
+        work_id = stable_id("work-event")
+        line = WorkLineInput(
+            id=line_id,
+            service_id=service[0] if service else None,
+            service_label=service[2] if service else (draft.description or "Reported work")[:120],
+            agreed_amount_paise=None,
+            field_origin="EXTRACTED",
+        )
+        payment = PaymentInput(
+            id=payment_id,
+            amount_paise=draft.amount_paise,
+            payment_method=draft.payment_method if draft.payment_method in {"CASH", "UPI", "BANK"} else "UNKNOWN",
+            claim_kind="RECEIPT",
+            financial_class="WORK_INCOME",
+            reported_status="REPORTED_RECEIVED",
+            paid_at=happened_at,
+            reference=draft.read_reference,
+        )
+        result = stage1.create_work_capture(
+            connection,
+            draft.worker_id,
+            WorkCaptureCreate(
+                envelope=envelope,
+                income_stream_id=matched_stream,
+                work_event_id=work_id,
+                counterparty=CounterpartyInput(display_name=draft.customer_name) if draft.customer_name else None,
+                work_date=draft.occurred_on,
+                completion_status="UNKNOWN",
+                line_items=[line],
+                payments=[payment],
+                allocations=[AllocationInput(
+                    id=stable_id("allocation"),
+                    payment_claim_id=payment_id,
+                    work_line_item_id=line_id,
+                    allocated_paise=draft.amount_paise,
+                )],
+            ),
+        )
+        legacy_id = result.legacy_transaction_ids[0] if result.legacy_transaction_ids else None
+        record_id = legacy_id or result.work_event_id
+        if receipt:
+            evidence = (files_root / str(draft.worker_id) / receipt.fingerprint).read_bytes()
+            stage1.attach_evidence(
+                connection, files_root, draft.worker_id, evidence, receipt.file_name,
+                "PAYMENT_CLAIM", payment_id, 1,
+                f"WhatsApp receipt OCR observation; amount={receipt.read_amount_paise}; reference={receipt.read_reference or 'unavailable'}; outcome={receipt.read_outcome}",
+            )
+            if legacy_id:
+                [legacy] = load_records(connection, draft.worker_id, [legacy_id])
+                _merge(connection, draft.worker_id, legacy.model_copy(update={"receipt": receipt}))
+                mark_changed(connection, draft.worker_id, legacy_id)
+                files.save(connection, files_root, draft.worker_id, receipt.fingerprint, evidence)
+        if legacy_id:
+            return legacy_id
+        return _save_legacy_projection(
+            connection, files_root, draft, receipt, now, code,
+            direction="IN",
+        )
+
+    if draft.amount_paise is None or draft.direction not in {"IN", "OUT"}:
+        raise Problem(422, "WHATSAPP_DRAFT_INCOMPLETE", "Confirm the money direction and amount first.")
+    if draft.category in {"BUSINESS_EXPENSE", "HOUSEHOLD_EXPENSE"}:
+        streams = connection.execute(
+            "select id from income_streams where worker_id = %s and archived_at is null order by created_at, id",
+            (draft.worker_id,),
+        ).fetchall()
+        stream_id = streams[0][0] if len(streams) == 1 else None
+        result = stage1.create_expense(
+            connection, draft.worker_id,
+            ExpenseCaptureCreate(
+                envelope=envelope,
+                income_stream_id=stream_id,
                 amount_paise=draft.amount_paise,
-                occurred_on=draft.occurred_on,
-                description=draft.description,
-                payment_method=draft.payment_method,
                 category=draft.category,
-                customer_name=draft.customer_name,
-                customer_phone=None,
-                work_type=None,
-                ordered_on=None,
-                completed_on=None,
-                repeat_customer=None,
-                part_payment=draft.part_payment,
-                notes=None,
-                cancelled=False,
-                reason=None,
-                created_at=now,
-            )
-        ],
-        acknowledgements=[],
-        receipt=receipt,
-        bill=None,
-    )
-    _merge(connection, draft.worker_id, record)
-    mark_changed(connection, draft.worker_id, record_id)
+                description=(draft.description or draft.category)[:120],
+                paid_at=happened_at,
+                payment_method=draft.payment_method if draft.payment_method in {"CASH", "UPI", "BANK"} else "UNKNOWN",
+            ),
+        )
+        record_id = result.record_id
+        legacy_direction = "OUT"
+        evidence_target = "EXPENSE_CLAIM"
+    else:
+        movement_kind = {
+            "LOAN_RECEIVED": "LOAN",
+            "LOAN_REPAYMENT": "LOAN",
+            "PERSONAL_TRANSFER": "PERSONAL_TRANSFER",
+            "REIMBURSEMENT": "REFUND",
+        }.get(draft.category or "", "UNKNOWN")
+        result = stage1.create_movement(
+            connection, draft.worker_id,
+            MovementCaptureCreate(
+                envelope=envelope,
+                direction=draft.direction,
+                amount_paise=draft.amount_paise,
+                category=movement_kind,
+                occurred_at=happened_at,
+                description=draft.description,
+            ),
+        )
+        record_id = result.record_id
+        legacy_direction = draft.direction
+        evidence_target = "MOVEMENT"
+
     if receipt:
-        path = files_root / str(draft.worker_id) / receipt.fingerprint
-        kept = connection.execute(
-            "select 1 from receipts where worker_id = %s and transaction_id = %s",
-            (draft.worker_id, record_id),
-        ).fetchone()
-        if kept and path.exists():
-            files.save(
-                connection, files_root, draft.worker_id, receipt.fingerprint, path.read_bytes()
-            )
-    return record_id
+        evidence = (files_root / str(draft.worker_id) / receipt.fingerprint).read_bytes()
+        stage1.attach_evidence(
+            connection, files_root, draft.worker_id, evidence, receipt.file_name,
+            evidence_target, record_id, 1,
+            f"WhatsApp receipt OCR observation; amount={receipt.read_amount_paise}; reference={receipt.read_reference or 'unavailable'}; outcome={receipt.read_outcome}",
+        )
+
+    return _save_legacy_projection(
+        connection, files_root, draft, receipt, now, code,
+        direction=legacy_direction,
+    )
+
+
+def _save_legacy_projection(
+    connection: Connection,
+    files_root: Path,
+    draft: Draft,
+    receipt: Receipt | None,
+    now: datetime,
+    code: str,
+    *,
+    direction: str,
+) -> UUID:
+    """Keep the existing phone timeline as a projection, never as the Stage 2 source."""
+    legacy_id = uuid.uuid4()
+    projection = Record(
+        transaction=Transaction(
+            id=legacy_id, public_id=f"KNK-{code[:4]}-{code[4:]}",
+            direction=direction, source="WHATSAPP", recorded_at=now,
+        ),
+        versions=[Version(
+            version=1, amount_paise=draft.amount_paise,
+            occurred_on=draft.occurred_on or draft.received_at.astimezone(INDIA).date(),
+            description=(draft.description or draft.category or "Money movement")[:120],
+            payment_method=draft.payment_method if draft.payment_method in {"CASH", "UPI", "BANK"} else "OTHER",
+            category=draft.category if draft.category in {one for values in KINDS.values() for one in values} else "OTHER_INCOME",
+            customer_name=draft.customer_name, customer_phone=None, work_type=None, ordered_on=None,
+            completed_on=None, repeat_customer=None, part_payment=draft.part_payment,
+            notes="Timeline uses capture date; actual activity date was not supplied." if draft.occurred_on is None else None,
+            cancelled=False, reason=None, created_at=now,
+        )], acknowledgements=[], receipt=receipt, bill=None,
+    )
+    _merge(connection, draft.worker_id, projection)
+    mark_changed(connection, draft.worker_id, legacy_id)
+    if receipt:
+        evidence = (files_root / str(draft.worker_id) / receipt.fingerprint).read_bytes()
+        files.save(connection, files_root, draft.worker_id, receipt.fingerprint, evidence)
+    return legacy_id
 
 
 # Message shapes --------------------------------------------------------------------------------

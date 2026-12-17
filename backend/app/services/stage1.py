@@ -178,6 +178,7 @@ def _legacy_transaction(
     customer_name: str | None,
     customer_phone: str | None,
     recorded_at: datetime,
+    source: str = "MANUAL",
 ) -> UUID | None:
     # The legacy timeline requires an event date. Never invent one from capture time.
     if (
@@ -186,13 +187,15 @@ def _legacy_transaction(
         or payment.financial_class == "UNCLASSIFIED"
     ):
         return None
+    if source not in {"MANUAL", "RECEIPT", "WHATSAPP"}:
+        raise Problem(422, "INVALID_CAPTURE_SOURCE", "This capture source is not supported.")
     transaction_id = uuid4()
     category = _legacy_category(payment.financial_class)
     amount_day = payment.paid_at.astimezone(INDIA).date()
     connection.execute(
         """insert into transactions (worker_id, id, public_id, direction, currency, source, recorded_at)
-           values (%s, %s, %s, 'IN', 'INR', 'MANUAL', %s)""",
-        (worker, transaction_id, _public_id(), recorded_at),
+           values (%s, %s, %s, 'IN', 'INR', %s, %s)""",
+        (worker, transaction_id, _public_id(), source, recorded_at),
     )
     connection.execute(
         """insert into transaction_versions
@@ -235,8 +238,13 @@ def _current_result(
         (worker, work_id),
     ).fetchone()
     total = None if unknown_count else known_sum
-    outstanding = max(total - allocated, 0) if total is not None else None
-    overpaid = max(allocated - total, 0) if total is not None else 0
+    (deductions,) = connection.execute(
+        "select coalesce(platform_deductions_paise, 0) from work_events where worker_id=%s and id=%s",
+        (worker, work_id),
+    ).fetchone()
+    net_obligation = max(total - int(deductions or 0), 0) if total is not None else None
+    outstanding = max(net_obligation - allocated, 0) if net_obligation is not None else None
+    overpaid = max(allocated - net_obligation, 0) if net_obligation is not None else 0
     payment_ids = [row[0] for row in connection.execute(
         "select id from payment_claims where worker_id = %s and capture_id = %s order by id",
         (worker, capture_id),
@@ -292,10 +300,11 @@ def create_work_capture(
     agreed, allocated_received, _, _, _ = calculate_settlement(
         body.line_items, body.payments, body.allocations
     )
-    if body.platform_settlement is not None and agreed != body.platform_settlement.net_settlement_paise:
-        raise Problem(422, "PLATFORM_NET_VALUE_MISMATCH", "The agreed platform settlement must equal the reported net payout.")
-    if agreed is not None and allocated_received > agreed:
-        raise Problem(409, "OVERPAYMENT_REVIEW", "Reported payments exceed the agreed work value; clarify before saving.")
+    if body.platform_settlement is not None and agreed != body.platform_settlement.gross_earnings_paise:
+        raise Problem(422, "PLATFORM_GROSS_VALUE_MISMATCH", "The agreed platform work value must equal gross earnings; deductions and net payout remain separate.")
+    effective_obligation = max(agreed - body.platform_settlement.deductions_paise, 0) if agreed is not None and body.platform_settlement else agreed
+    if effective_obligation is not None and allocated_received > effective_obligation:
+        raise Problem(409, "OVERPAYMENT_REVIEW", "Reported payments exceed the work obligation after stated platform deductions; clarify before saving.")
 
     digest = _hash(body)
     source_id = uuid4()
@@ -411,6 +420,7 @@ def create_work_capture(
                 customer_name=body.counterparty.display_name.strip() if body.counterparty and body.counterparty.display_name else None,
                 customer_phone=body.counterparty.phone if body.counterparty else None,
                 recorded_at=now,
+                source="WHATSAPP" if body.envelope.source_type == "WHATSAPP" else "MANUAL",
             )
             connection.execute(
                 """insert into payment_claims
@@ -498,7 +508,7 @@ def list_receivables(connection: Connection, worker: UUID) -> list[ReceivableVie
                   case when coalesce(a.unknown_lines, 1) = 0 then a.known_total else null end,
                   coalesce(p.received, 0),
                   case when coalesce(a.unknown_lines, 1) = 0
-                       then greatest(a.known_total - coalesce(p.received, 0), 0) else null end,
+                       then greatest(a.known_total - coalesce(w.platform_deductions_paise, 0) - coalesce(p.received, 0), 0) else null end,
                   (coalesce(a.unknown_lines, 1) = 0)
            from work_events w
            left join amounts a on a.worker_id = w.worker_id and a.work_event_id = w.id
@@ -607,6 +617,7 @@ def add_payment_to_work(
         legacy_id = _legacy_transaction(
             connection, worker, payment, description="Settlement for existing work",
             customer_name=None, customer_phone=None, recorded_at=now,
+            source="WHATSAPP" if body.envelope.source_type == "WHATSAPP" else "MANUAL",
         )
         connection.execute(
             """insert into payment_claims

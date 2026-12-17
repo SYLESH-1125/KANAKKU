@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 from datetime import date
+from uuid import uuid4
 
 import pytest
 
@@ -91,6 +92,12 @@ def press(client, meta, title: str):
 @pytest.fixture
 def linked(client, log_in, meta):
     headers = log_in(WORKER)
+    stream = client.post(
+        "/api/v1/stage1/income-streams",
+        json={"occupation_code": "TAILOR", "label": "Tailoring"},
+        headers=headers,
+    )
+    assert stream.status_code == 201
     code = client.post("/api/v1/whatsapp/link", json={"language": "en"}, headers=headers).json()
     text(client, f"LINK {code['code']}")
     assert "now linked" in meta.last_text()
@@ -177,6 +184,33 @@ def test_a_message_becomes_a_record_only_after_save(client, linked, meta):
     )
     assert record["versions"][0]["paymentMethod"] == "CASH"
     assert record["receipt"] is None
+    with client.app.state.pool.connection() as connection:
+        work = connection.execute(
+            "select id, income_stream_id, capture_status from work_events"
+        ).fetchone()
+        assert work is not None and work[2] == "CONFIRMED"
+        payment = connection.execute(
+            "select amount_paise, payment_method, financial_class, reported_status, source_observation_id from payment_claims"
+        ).fetchone()
+        assert payment[:4] == (50_000, "CASH", "WORK_INCOME", "REPORTED_RECEIVED")
+        source = connection.execute(
+            "select source_type, source_record_reference from source_observations where id = %s",
+            (payment[4],),
+        ).fetchone()
+        assert source[0] == "WHATSAPP"
+        assert connection.execute(
+            "select count(*) from stage2_outbox_events where event_type = 'financial.claim.committed'"
+        ).fetchone()[0] == 1
+        from app.services import stage2
+
+        assert stage2.process_one(connection, client.app.state.settings.files_dir)
+        assert connection.execute(
+            "select status from stage2_outbox_events where event_type = 'financial.claim.committed'"
+        ).fetchone()[0] == "DELIVERED"
+        (work_id,) = connection.execute("select id from work_events").fetchone()
+    snapshot = client.get(f"/api/v1/stage2/work-events/{work_id}/snapshot", headers=linked)
+    assert snapshot.status_code == 200
+    assert snapshot.json()["reported_received_paise"] == 50_000
 
 
 def test_missing_details_are_asked_for_one_at_a_time(client, linked, meta):
@@ -272,6 +306,17 @@ def test_a_receipt_photo_is_kept_with_the_record(client, linked, meta, reads):
     assert record["versions"][0]["customerName"] == "SYLESH PAVENDAN"
     fingerprint = record["receipt"]["fingerprint"]
     assert client.get(f"/api/v1/files/{fingerprint}", headers=linked).content == PHOTO
+    with client.app.state.pool.connection() as connection:
+        assert connection.execute("select count(*) from payment_claims").fetchone()[0] == 1
+        (payment_id,) = connection.execute("select id from payment_claims").fetchone()
+        evidence = connection.execute(
+            "select target_type, target_id, assertion from evidence_links"
+        ).fetchone()
+        assert evidence[0:2] == ("PAYMENT_CLAIM", payment_id)
+        assert "534712345678" in evidence[2]
+        assert connection.execute(
+            "select count(*) from stage2_outbox_events where event_type = 'evidence.attached'"
+        ).fetchone()[0] == 1
 
     photo(client, meta, caption="blouse", media="m2")
     assert "already saved" in meta.last_text()
@@ -298,3 +343,127 @@ def test_unlinking_stops_messages(client, linked, meta):
     client.delete("/api/v1/whatsapp/link", headers=linked)
     text(client, "500 blouse")
     assert "not linked" in meta.last_text()
+
+
+def test_whatsapp_personal_transfer_is_a_movement_not_work_income(client, linked, meta):
+    text(client, "500 from family cash")
+    family = next(name for name in meta.choices() if "Family" in name)
+    press(client, meta, family)
+    press(client, meta, "Save")
+    with client.app.state.pool.connection() as connection:
+        assert connection.execute("select count(*) from payment_claims").fetchone()[0] == 0
+        assert connection.execute(
+            "select count(*) from money_movements where category = 'PERSONAL_TRANSFER'"
+        ).fetchone()[0] == 1
+
+
+def test_whatsapp_expense_is_not_reported_as_a_receipt(client, linked, meta):
+    text(client, "spent 300 petrol cash")
+    press(client, meta, "For my work")
+    press(client, meta, "Save")
+    with client.app.state.pool.connection() as connection:
+        assert connection.execute("select amount_paise, category from expense_claims").fetchone() == (
+            30_000, "BUSINESS_EXPENSE"
+        )
+        assert connection.execute("select count(*) from payment_claims").fetchone()[0] == 0
+        assert connection.execute(
+            "select count(*) from stage2_outbox_events where event_type = 'financial.claim.committed'"
+        ).fetchone()[0] == 1
+    text(client, "receipts")
+    assert "reported work receipts in kanakku: ₹0" in meta.last_text().lower()
+
+
+@pytest.mark.parametrize("statement", [
+    "Lakshmi will pay 600 next week",
+    "Lakshmi not paid yet 600",
+    "Lakshmi அடுத்த வாரம் தருவாங்க 600",
+])
+def test_promised_or_unpaid_money_never_becomes_a_whatsapp_receipt(client, linked, meta, statement):
+    text(client, statement)
+    assert "Nothing was saved" in meta.last_text()
+    with client.app.state.pool.connection() as connection:
+        assert connection.execute("select count(*) from payment_claims").fetchone()[0] == 0
+        assert connection.execute("select count(*) from work_events").fetchone()[0] == 0
+
+
+def test_unpaid_correction_drops_an_open_receipt_draft(client, linked, meta):
+    text(client, "600 from Lakshmi cash blouse")
+    assert meta.last()["type"] == "interactive"
+    text(client, "not paid yet")
+    assert "Nothing was saved" in meta.last_text()
+    text(client, "save")
+    assert "nothing waiting" in meta.last_text().lower()
+    with client.app.state.pool.connection() as connection:
+        assert connection.execute("select count(*) from payment_claims").fetchone()[0] == 0
+
+
+def test_whatsapp_pending_query_uses_canonical_work_obligations(client, linked, meta):
+    text(client, "500 blouse stitching from Lakshmi cash")
+    press(client, meta, "Earned from work")
+    press(client, meta, "Save")
+    text(client, "pending")
+    assert "Lakshmi" in meta.last_text()
+    assert "Amount needs review" in meta.last_text()
+
+
+def test_whatsapp_asks_before_attaching_payment_to_existing_work(client, linked, meta):
+    with client.app.state.pool.connection() as connection:
+        (stream_id,) = connection.execute("select id from income_streams").fetchone()
+    work_id = uuid4()
+    saved = client.post(
+        "/api/v1/stage1/captures/work",
+        headers=linked,
+        json={
+            "envelope": {
+                "clientRequestId": str(uuid4()), "sourceType": "MANUAL",
+                "capturedAt": "2026-12-17T10:00:00Z", "contentText": "Lakshmi blouse order",
+                "parsedCandidate": {},
+            },
+            "incomeStreamId": str(stream_id), "workEventId": str(work_id),
+            "counterparty": {"displayName": "Lakshmi"}, "workDate": "2026-12-17",
+            "completionStatus": "COMPLETED",
+            "lineItems": [{"id": str(uuid4()), "serviceLabel": "Blouse stitching", "agreedAmountPaise": 60000}],
+            "payments": [], "allocations": [],
+        },
+    )
+    assert saved.status_code == 201
+    text(client, "received 600 from Lakshmi cash")
+    assert "What was it for?" in meta.last_text()
+    text(client, "for blouse stitching")
+    press(client, meta, "Earned from work")
+    assert "open work balance" in meta.last_text()
+    press(client, meta, "Pay balance")
+    assert meta.last_text().startswith("Saved as KNK-")
+    with client.app.state.pool.connection() as connection:
+        assert connection.execute("select count(*) from work_events").fetchone()[0] == 1
+        assert connection.execute("select count(*) from payment_claims").fetchone()[0] == 1
+        assert connection.execute(
+            "select sum(allocated_paise) from allocation_claims where work_event_id = %s", (work_id,)
+        ).fetchone()[0] == 60_000
+        (source,) = connection.execute(
+            "select s.source_type from source_observations s join payment_claims p on p.source_observation_id=s.id"
+        ).fetchone()
+        assert source == "WHATSAPP"
+
+
+def test_whatsapp_voice_note_uses_local_asr_and_keeps_worker_review(client, linked, meta, monkeypatch):
+    from app.services import local_asr
+
+    async def transcribe(data, filename, settings):
+        assert data.startswith(b"OggS")
+        assert filename.endswith(".ogg")
+        return {"transcript": "500 blouse stitching from Lakshmi cash", "language": "en"}
+
+    monkeypatch.setattr(local_asr, "transcribe_audio", transcribe)
+    meta.photos["voice-1"] = b"OggS synthetic voice-note payload"
+    deliver(client, {"type": "audio", "audio": {"id": "voice-1", "mime_type": "audio/ogg"}})
+    assert "Transcript: 500 blouse stitching from Lakshmi cash" in meta.sent[-2]["text"]["body"]
+    assert "What kind of money" in meta.last_text()
+    press(client, meta, "Earned from work")
+    assert "Nothing is saved until you press Save" in meta.last_text()
+    press(client, meta, "Save")
+    with client.app.state.pool.connection() as connection:
+        assert connection.execute("select source_type from capture_sessions").fetchone()[0] == "WHATSAPP"
+        observed = connection.execute("select content_text from source_observations").fetchone()[0]
+        assert observed == "500 blouse stitching from Lakshmi cash"
+        assert connection.execute("select count(*) from payment_claims").fetchone()[0] == 1

@@ -7,6 +7,7 @@ import { Choices } from '@/components/choices';
 import { Detail } from '@/components/detail';
 import { Field } from '@/components/field';
 import { ManyChoices } from '@/components/many-choices';
+import { ReconciledSummary } from '@/components/reconciled-summary';
 import { StackScreen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { useLoaded } from '@/hooks/use-loaded';
@@ -45,6 +46,8 @@ export function PassportScreen() {
   return (
     <StackScreen>
       <ThemedText>{t('passportIntro')}</ThemedText>
+      <ReconciledSummary />
+      <ThemedText variant="small">This on-device passport preview remains based on your selected phone records. The Stage 2 summary above is shown separately and is not included in the shared PDF.</ThemedText>
       <Choices
         label={t('passportPeriod')}
         value={months}

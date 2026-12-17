@@ -116,6 +116,11 @@ def get_graph_work(db: Db, worker: Worker) -> list[dict[str, Any]]:
     return stage2.list_graph_work(db, worker)
 
 
+@router.get("/financial-profile")
+def get_financial_profile(db: Db, worker: Worker) -> dict[str, Any]:
+    return stage2.financial_profile_snapshot(db, worker)
+
+
 @router.get("/graph/{work_id}")
 def get_work_graph(work_id: UUID, db: Db, worker: Worker) -> dict[str, Any]:
     result = stage2.graph_for_work(db, worker, work_id)

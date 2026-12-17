@@ -54,6 +54,50 @@ export type TrustGraph = {
   limitations: string[];
 };
 
+export type ReconciledFinancialProfile = {
+  schema_version: number;
+  worker_id: string;
+  access_scope: 'WORKER_SELF_ONLY';
+  reporting_period: { start: string; end: string } | null;
+  generated_at: string;
+  work_event_count: number;
+  work_value_paise: number | null;
+  work_value_known_paise: number;
+  work_value_unknown_count: number;
+  reported_received_paise: number;
+  unique_received_claims_paise: number;
+  unique_received_claim_count: number;
+  established_canonical_receipts_paise: number;
+  established_canonical_payment_count: number;
+  unresolved_payment_identity_count: number;
+  platform_gross_earnings_paise: number;
+  platform_deductions_paise: number;
+  platform_net_settlement_paise: number;
+  outstanding_paise: number | null;
+  outstanding_known_paise: number;
+  outstanding_unknown_count: number;
+  limited_support_paise: number;
+  declared_only_paise: number;
+  expenses_all_time_paise: number;
+  household_assessment: {
+    household_id: string;
+    profile_version: number;
+    consent_status: string;
+    assessment_period_start: string | null;
+    assessment_period_end: string | null;
+    annual_income_status: string | null;
+    annual_income_paise: number | null;
+    monthly_income_denominator_paise: number | null;
+    monthly_existing_repayment_paise: number | null;
+    monthly_proposed_repayment_paise: number | null;
+    repayment_policy_result: string | null;
+    decision: string | null;
+    source: string;
+  } | null;
+  findings: { work_event_id: string; reason_code: string; category: string; explanation: string }[];
+  limitations: string[];
+};
+
 export const getStage2Inbox = (token: string) =>
   request<InboxAction[]>('/stage2/inbox', { token });
 
@@ -61,6 +105,9 @@ export const getTrustGraphWork = (token: string) => request<GraphWork[]>('/stage
 
 export const getTrustGraph = (token: string, workId: string) =>
   request<TrustGraph>(`/stage2/graph/${workId}`, { token });
+
+export const getReconciledFinancialProfile = (token: string) =>
+  request<ReconciledFinancialProfile>('/stage2/financial-profile', { token });
 
 export const respondToInboxAction = (
   token: string,

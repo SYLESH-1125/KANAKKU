@@ -130,9 +130,95 @@ def add_movement(connection, worker: UUID, label: str, amount: int, category: st
     )
 
 
+def repair_arun_platform_gross(connection) -> str:
+    """Correct only the known synthetic Arun fixture and retain the prior work snapshot."""
+    worker_row = connection.execute(
+        "select id from workers where phone=%s and demo_synthetic=true",
+        ("+919000000002",),
+    ).fetchone()
+    if worker_row is None:
+        return "No matching synthetic Arun account; no data changed."
+    worker = worker_row[0]
+    work_id = stable("arun-platform:work")
+    with connection.transaction():
+        connection.execute("select pg_advisory_xact_lock(hashtextextended(%s::text, 0))", (worker,))
+        row = connection.execute(
+            """select w.version,w.platform_base_earnings_paise,w.platform_incentives_paise,
+                      w.platform_gross_earnings_paise,w.platform_deductions_paise,
+                      w.platform_net_settlement_paise,l.id,l.agreed_amount_paise,so.content_text,
+                      coalesce((select sum(a.allocated_paise) from allocation_claims a
+                                join payment_claims p on p.worker_id=a.worker_id and p.id=a.payment_claim_id
+                                where a.worker_id=w.worker_id and a.work_event_id=w.id
+                                  and p.reported_status='REPORTED_RECEIVED'),0)
+               from work_events w join work_line_items l on l.worker_id=w.worker_id and l.work_event_id=w.id
+               left join source_observations so on so.worker_id=w.worker_id and so.id=w.source_observation_id
+               where w.worker_id=%s and w.id=%s""",
+            (worker, work_id),
+        ).fetchone()
+        if row is None:
+            return "Synthetic Arun platform record not found; no data changed."
+        version, base, incentives, gross, deductions, net, line_id, old_value, source_text, received = row
+        expected_components = (350_000, 80_000, 430_000, 30_000, 400_000)
+        target_gross = expected_components[2]
+        stored_components = (base, incentives, gross, deductions, net)
+        legacy_source_supported = bool(source_text and all(
+            phrase in source_text for phrase in ("base ₹3,500", "incentives ₹800", "gross ₹4,300", "deductions ₹300", "net settlement ₹4,000")
+        ))
+        legacy_untyped_platform = stored_components == (None, None, None, None, None) and legacy_source_supported
+        if (received != 400_000 or (stored_components != expected_components and not
+                legacy_untyped_platform)):
+            raise SystemExit("Synthetic Arun platform record does not match the expected fixture; refusing repair.")
+        if old_value == target_gross and stored_components == expected_components:
+            return "Synthetic Arun platform work value is already gross; no data changed."
+        previous_work_value = 400_000 if legacy_untyped_platform else net
+        if old_value != previous_work_value:
+            raise SystemExit(f"Synthetic Arun line value {old_value} does not match prior net {previous_work_value}; line={line_id}; source_present={bool(source_text)}; components={stored_components}; refusing repair.")
+        before = connection.execute(
+            """select jsonb_build_object(
+                   'work_event_id',w.id,'work_version',w.version,'work_value_paise',l.agreed_amount_paise,
+                   'gross_earnings_paise',w.platform_gross_earnings_paise,
+                   'deductions_paise',w.platform_deductions_paise,
+                   'net_settlement_paise',w.platform_net_settlement_paise)
+               from work_events w join work_line_items l on l.worker_id=w.worker_id and l.work_event_id=w.id
+               where w.worker_id=%s and w.id=%s and l.id=%s""",
+            (worker, work_id, line_id),
+        ).fetchone()[0]
+        next_version = version + 1
+        connection.execute(
+            """insert into claim_revisions(worker_id,id,target_type,target_id,version,snapshot,reason,actor_id)
+               values (%s,%s,'WORK_EVENT',%s,%s,%s,%s,%s)
+               on conflict(worker_id,target_type,target_id,version) do nothing""",
+            (worker, stable("arun-platform:gross-correction-revision"), work_id, next_version,
+             Jsonb(before), "Correct seeded platform work value from net settlement to gross; preserve reported net payout.", worker),
+        )
+        connection.execute(
+            "update work_line_items set agreed_amount_paise=%s where worker_id=%s and id=%s",
+            (target_gross, worker, line_id),
+        )
+        connection.execute(
+            """update work_events set version=%s,platform_base_earnings_paise=%s,
+               platform_incentives_paise=%s,platform_gross_earnings_paise=%s,
+               platform_deductions_paise=%s,platform_net_settlement_paise=%s,updated_at=now()
+               where worker_id=%s and id=%s""",
+            (next_version, 350_000, 80_000, 430_000, 30_000, 400_000, worker, work_id),
+        )
+        connection.execute(
+            """insert into stage2_outbox_events(event_id,worker_id,event_type,schema_version,aggregate_type,aggregate_id,payload)
+               values (%s,%s,'financial.claim.corrected',1,'WORK_EVENT',%s,%s)
+               on conflict(event_id) do nothing""",
+            (stable("arun-platform:gross-correction-event"), worker, work_id,
+             Jsonb({"worker_id":str(worker),"work_event_id":str(work_id),"aggregate_version":next_version,
+                    "correction":"PLATFORM_GROSS_VALUE","previous_value_paise":old_value,
+                    "current_value_paise":target_gross,"deductions_paise":30_000,
+                    "reported_net_receipt_paise":net,"revision_id":str(stable("arun-platform:gross-correction-revision"))})),
+        )
+    return "Corrected synthetic Arun work value to INR 4,300 gross; INR 4,000 reported receipt and INR 300 deductions preserved with revision and Stage 2 event."
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--reset", action="store_true", help="delete only explicitly tagged synthetic demo workers, then seed again")
+    parser.add_argument("--repair-arun-platform-gross", action="store_true", help="version and correct only the known synthetic Arun platform fixture")
     args = parser.parse_args()
     settings = get_settings()
     if not settings.demo_enabled:
@@ -141,6 +227,11 @@ def main() -> None:
     with open_pool(settings) as pool, pool.connection() as connection:
         # Match the application connection contract: service calls own their transactions.
         connection.autocommit = True
+        if args.repair_arun_platform_gross:
+            if not settings.demo_enabled:
+                raise SystemExit("Refusing repair: enable demo mode with the private development database.")
+            print(repair_arun_platform_gross(connection))
+            raise SystemExit(0)
         if args.reset:
             with connection.transaction():
                 connection.execute("set local kanakku.erasing = 'on'")
@@ -203,7 +294,7 @@ def main() -> None:
             arun = workers["Arun"]
             delivery = stage1.create_income_stream(connection, arun, IncomeStreamCreate(occupation_code="DELIVERY", label="Platform delivery"))
             private = stage1.create_income_stream(connection, arun, IncomeStreamCreate(occupation_code="DELIVERY", label="Independent delivery"))
-            capture(connection, arun, delivery.id, "arun-platform", "Platform net settlement", 400_000, [(400_000, "PLATFORM")], content="DEMO DATA — NOT A REAL PLATFORM STATEMENT.", platform_settlement=PlatformSettlement(base_earnings_paise=350_000,incentives_paise=80_000,gross_earnings_paise=430_000,deductions_paise=30_000,net_settlement_paise=400_000))
+            capture(connection, arun, delivery.id, "arun-platform", "Platform gross earnings", 430_000, [(400_000, "PLATFORM")], content="DEMO DATA — NOT A REAL PLATFORM STATEMENT.", platform_settlement=PlatformSettlement(base_earnings_paise=350_000,incentives_paise=80_000,gross_earnings_paise=430_000,deductions_paise=30_000,net_settlement_paise=400_000))
             capture(connection, arun, private.id, "arun-private", "Private delivery", 70_000, [(45_000, "CASH"), (25_000, "UPI")], customer="Demo customer")
             add_expense(connection, arun, delivery.id, "arun-fuel", 60_000, "FUEL", "Synthetic fuel expense")
             add_expense(connection, arun, delivery.id, "arun-repair", 25_000, "REPAIR", "Synthetic maintenance expense")
@@ -219,7 +310,7 @@ def main() -> None:
 
         print("Seeded synthetic accounts (development login OTP is shown by the app):")
         print("Meena  +919000000001  baseline Rs 5,250 work / Rs 4,650 reported / Rs 600 outstanding; acknowledgment pending")
-        print("Arun   +919000000002  net Rs 4,000 platform + Rs 700 private receipts; expenses Rs 850")
+        print("Arun   +919000000002  gross Rs 4,300 / net Rs 4,000 platform + Rs 700 private receipts; expenses Rs 850")
         print("Ramesh +919000000003  Rs 2,500 work / Rs 1,700 reported / Rs 800 outstanding; expense Rs 400")
         print("All statements and identities are fictional demonstration data.")
 
