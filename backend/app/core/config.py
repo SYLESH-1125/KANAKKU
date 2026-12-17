@@ -53,6 +53,8 @@ class Settings(BaseSettings):
 
     # WhatsApp Business Platform (Meta Cloud API). All empty means WhatsApp is switched off.
     # Each also answers to the name Meta's own guides use, e.g. WHATSAPP_ACCESS_TOKEN.
+    # Credentials alone never turn this provider on.
+    enable_whatsapp: bool = False
     whatsapp_token: str = Field(
         "",
         validation_alias=AliasChoices(
@@ -124,7 +126,7 @@ class Settings(BaseSettings):
 
     @property
     def whatsapp_ready(self) -> bool:
-        return all(
+        return self.enable_whatsapp and all(
             (
                 self.whatsapp_token,
                 self.whatsapp_phone_number_id,

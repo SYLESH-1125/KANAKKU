@@ -9,6 +9,7 @@ os.environ["KANAKKU_DATABASE_URL"] = ""
 os.environ["KANAKKU_LOCAL_DATABASE_DIR"] = str(BACKEND / "var" / "test-postgres")
 os.environ["KANAKKU_FILES_DIR"] = tempfile.mkdtemp(prefix="kanakku-files-")
 # Made-up WhatsApp settings: tests never reach Meta, and these replace any in .env.
+os.environ["KANAKKU_ENABLE_WHATSAPP"] = "true"
 os.environ["KANAKKU_WHATSAPP_TOKEN"] = "test-token"
 os.environ["KANAKKU_WHATSAPP_PHONE_NUMBER_ID"] = "1000"
 os.environ["KANAKKU_WHATSAPP_APP_SECRET"] = "test-app-secret"

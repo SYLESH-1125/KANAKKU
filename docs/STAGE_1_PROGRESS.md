@@ -22,6 +22,7 @@ Updated: 2026-12-17. Baseline commit: `ea7b311`.
 | Stage 3 intelligence | LEGACY / PARTIAL | Existing insights/forecast/readiness use legacy mobile records, not reconciled Stage 1 claims. |
 | Stage 4 opportunities/passport | LEGACY / PARTIAL | Existing screens exist; consent-scoped canonical claim sharing and institutional response workflow are incomplete. |
 | Demo personas | IMPLEMENTED IN PRIOR WORK; NOT RESEEDED THIS PASS | Synthetic demo fixture work is documented; this verification did not reset or reseed demo data. |
+| WhatsApp Cloud API | CODE PATH LOCAL-TESTED; META BLOCKED | Signature, verification, linking, text/photo draft flow and fake sender tests pass. Provider now has explicit `KANAKKU_ENABLE_WHATSAPP=false` default. Live Meta remains off; no Meta credentials or public HTTPS webhook are configured. |
 
 ## Environment and model configuration
 
@@ -34,7 +35,7 @@ Updated: 2026-12-17. Baseline commit: `ea7b311`.
 
 ## Verification from this pass
 
-- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **221 passed in 33.88s**.
+- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **223 passed** (latest run; 1 optional SOCKS dependency warning).
 - Stage 1 API lifecycle test: included in the suite; work, two payments, idempotent retry, later settlement, public acknowledgment and outbox assertions passed.
 - Ruff: `.tools/python313/python.exe -m ruff check app tests scripts` — **passed**.
 - Mobile TypeScript: `npm run typecheck` — **passed**.
@@ -42,6 +43,7 @@ Updated: 2026-12-17. Baseline commit: `ea7b311`.
 - Focused ESLint on changed Stage 1 mobile/API files — **passed**.
 - Offline Whisper model initialization — **passed**; no real speech recording was transcribed here.
 - Ollama API connection and Gemma structured inference — **passed** on synthetic text. Rules retained the supported financial facts; worker confirmation is still required.
+- WhatsApp regression tests — **22 passed** (full suite includes them); credential-free state is safely disabled and Meta is not called.
 - Physical phone recording, real Tamil/mixed speech quality, external Meta WhatsApp, second-device QR scan and cross-stage assessed end-to-end remain unverified.
 
 ## Remaining work

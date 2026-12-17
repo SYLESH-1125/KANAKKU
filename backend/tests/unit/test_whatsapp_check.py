@@ -7,6 +7,7 @@ from app.services import whatsapp_check
 
 def settings(**change) -> Settings:
     values = {
+        "enable_whatsapp": True,
         "whatsapp_token": "token",
         "whatsapp_phone_number_id": "1000",
         "whatsapp_app_secret": "secret",
@@ -34,6 +35,19 @@ def test_names_what_is_missing_without_asking_meta():
     ]
 
 
+def test_provider_credentials_do_not_activate_whatsapp_by_default():
+    config = settings(enable_whatsapp=False)
+    assert not config.whatsapp_ready
+    assert whatsapp_check.check(config) == [
+        "WhatsApp is disabled: set KANAKKU_ENABLE_WHATSAPP=true in backend/.env."
+    ]
+
+
+def test_missing_credentials_do_not_activate_whatsapp_even_when_enabled():
+    config = settings(enable_whatsapp=True, whatsapp_token="")
+    assert not config.whatsapp_ready
+
+
 def test_accepts_settings_meta_knows(monkeypatch):
     meta_says(
         monkeypatch, 200, {"display_phone_number": "+1 555-123-4567", "verified_name": "Test"}
@@ -56,6 +70,7 @@ def test_notices_the_number_shown_in_the_app_is_not_meta_s(monkeypatch):
 
 def test_reads_the_names_meta_s_guides_use(monkeypatch):
     for name, value in {
+        "KANAKKU_ENABLE_WHATSAPP": "true",
         "WHATSAPP_ACCESS_TOKEN": "t",
         "WHATSAPP_PHONE_NUMBER_ID": "123",
         "META_APP_SECRET": "s",

@@ -23,6 +23,8 @@ NAMES = {
 
 def check(settings: Settings) -> list[str]:
     """What is wrong, in plain words. Empty when Meta accepts the settings."""
+    if not settings.enable_whatsapp:
+        return ["WhatsApp is disabled: set KANAKKU_ENABLE_WHATSAPP=true in backend/.env."]
     missing = [env for field, env in NAMES.items() if not getattr(settings, field)]
     # Without these Meta cannot be asked. The number can be read from Meta's answer.
     if any(name != NAMES["whatsapp_number"] for name in missing):
