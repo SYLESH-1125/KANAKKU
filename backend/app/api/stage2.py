@@ -109,3 +109,16 @@ def get_outbox_status(db: Db, worker: Worker) -> list[dict[str, Any]]:
 @router.get("/relationships/{aggregate_id}")
 def get_relationships(aggregate_id: UUID, db: Db, worker: Worker) -> list[dict[str, Any]]:
     return stage2.list_relationships(db,worker,aggregate_id)
+
+
+@router.get("/graph")
+def get_graph_work(db: Db, worker: Worker) -> list[dict[str, Any]]:
+    return stage2.list_graph_work(db, worker)
+
+
+@router.get("/graph/{work_id}")
+def get_work_graph(work_id: UUID, db: Db, worker: Worker) -> dict[str, Any]:
+    result = stage2.graph_for_work(db, worker, work_id)
+    if result is None:
+        raise Problem(404, "ASSESSMENT_NOT_FOUND", "No assessed work record was found.")
+    return result

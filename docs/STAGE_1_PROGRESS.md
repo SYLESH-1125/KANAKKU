@@ -1,6 +1,6 @@
 # KANAKKU implementation progress
 
-Updated: 2026-12-18. Current implementation base: `d029d34`; mobile CSV review and WhatsApp ingress work is in progress.
+Updated: 2026-12-18. Current implementation base: `94d28f1`; worker-scoped TrustGraph and response-triggered reassessment are included in this verified implementation slice.
 
 ## Current completion matrix
 
@@ -19,6 +19,7 @@ Updated: 2026-12-18. Current implementation base: `d029d34`; mobile CSV review a
 | CSV history import | LOCAL_VERIFIED | Mobile now picks a CSV, validates required columns, previews rows and submits with a stable request ID. Backend persists row-level source observations and duplicate-safe batches; imported credits remain unclassified. Mobile classification remains a later action. |
 | Unified Income Inbox | PARTIAL / LOCAL_VERIFIED | Mobile Stage 2 inbox lists actionable findings and records versioned worker responses. It does not yet merge all legacy sync/receivable/import queues into one server query. |
 | Stage 2 reconciliation | MINIMUM ENGINE LOCAL_VERIFIED | Durable outbox consumer creates normalized observations, claim-scoped payment identities, relationships, OCR/customer findings, P/A/E-labeled limited support, actions and versioned snapshots. It is not a fraud engine and does not establish issuer-authenticated canonical payment identities. See `STAGE_2_TRUSTGRAPH.md`. |
+| Worker TrustGraph and clarification reassessment | LOCAL_VERIFIED | Worker-scoped graph endpoints return persisted assessed work, claims, OCR observations, findings and relationship explanations. Mobile lets a worker select saved work and inspect linked nodes. A version-checked Inbox response triggers reassessment, persists as separate response history in the snapshot/graph and emits an idempotent downstream update. API tests validate graph content, cross-worker 404, response persistence and event creation; mobile interaction test validates selection. No admin/reviewer cross-worker tooling. |
 | RBI household assessment | API LOCAL_VERIFIED | Household/member/income/debt/expense declarations persist with consent checks; internal transfers and future financed activity are excluded from income totals. Deterministic microfinance screen covers threshold, repayment ratio and residual cash separately. Not lender approval. |
 | Stage 3 intelligence | LEGACY / PARTIAL | Existing insights/forecast/readiness use legacy mobile records, not reconciled Stage 1 claims. |
 | Stage 4 opportunities/passport | LEGACY / PARTIAL | Existing screens exist; consent-scoped canonical claim sharing and institutional response workflow are incomplete. |
@@ -36,16 +37,16 @@ Updated: 2026-12-18. Current implementation base: `d029d34`; mobile CSV review a
 
 ## Verification from this pass
 
-- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **238 passed, 1 optional SOCKS dependency warning** in this pass, including additive migrations, database-security checks, Stage 2 consume/retry, CSV source provenance, dairy quantity/rate discrepancy and RBI screening.
+- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **244 passed, 1 optional SOCKS dependency warning** in the latest run, including additive migrations, Stage 2 graph API content/worker isolation, database-security checks, consume/retry, CSV provenance, dairy discrepancy and RBI screening.
 - Stage 1 API lifecycle test: included in the suite; work, two payments, idempotent retry, later settlement, public acknowledgment and outbox assertions passed.
 - Ruff: `.tools/python313/python.exe -m ruff check app tests scripts` — **passed**.
-- Mobile TypeScript: `npm run typecheck` — **passed**.
-- Mobile Jest: **28 suites, 247 tests passed**.
-- Mobile Expo lint: **passed with one pre-existing unused-import warning** in `src/screens/add/steps/review.tsx`.
+- Mobile TypeScript: `npm run typecheck` — **passed** after adding the TrustGraph view.
+- Mobile Jest: **31 suites, 253 tests passed**, including the new TrustGraph selection and relationship inspection test.
+- Mobile Expo lint: **passed** after adding the TrustGraph view.
 - Offline Whisper initialization and one synthetic English TTS transcription — **passed**. PyAV 19 incompatibility was found and resolved with `av>=11,<19` (local version 18.1.1).
 - Ollama API connection and Gemma structured inference — **passed** on synthetic text. Rules retained the supported financial facts; worker confirmation is still required.
 - WhatsApp regression tests — **22 passed** (full suite includes them); credential-free state is safely disabled and Meta is not called.
-- WhatsApp ingress, readiness and webhook regression tests — **29 passed** before adding one more token-log redaction test; the real configured phone-number readiness check returned `WhatsApp settings accepted by Meta.` A real callback verification and inbound `Hi` reached the backend; four webhook message IDs are persisted in the local DB and the user confirmed a bot reply. Additional attempts received Meta error 131030.
+- WhatsApp ingress, readiness and webhook regression tests — **30 passed** in the focused run after token-log redaction. The real configured phone-number readiness check returned `WhatsApp settings accepted by Meta.` Meta callback verification succeeded; a real inbound `Hi` reached the backend, was persisted, and the user confirmed receiving a generic bot reply. Some additional attempts received Meta error 131030.
 - Mobile CSV preview — **3 focused tests passed**; TypeScript and Expo lint passed; full mobile Jest — **29 suites, 250 tests passed**.
 - Latest 100-case rules-only evaluation: **75% intent**, **89% exact receipt totals**, **0 false-received rows**; held-out 20: **95% intent, 100% exact receipt, 0 false-received rows**. This is a synthetic parser benchmark, not production accuracy.
 - Physical phone recording, real Tamil/mixed speech quality, external Meta WhatsApp, second-device QR scan, live provider source adapters and production lender integrations remain unverified.

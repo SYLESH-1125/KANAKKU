@@ -123,6 +123,7 @@ function Screens() {
         <Stack.Screen name="stage1" options={{ title: t('stage1Title') }} />
         <Stack.Screen name="stage1-import" options={{ title: 'Import history' }} />
         <Stack.Screen name="stage2" options={{ title: 'Income Inbox' }} />
+        <Stack.Screen name="stage2-graph" options={{ title: 'TrustGraph' }} />
         <Stack.Screen name="stage1-other" options={{ title: 'Expenses and transfers' }} />
         <Stack.Screen name="add/cash" options={entryTitle} />
         <Stack.Screen name="add/steps/[step]" options={entryTitle} />

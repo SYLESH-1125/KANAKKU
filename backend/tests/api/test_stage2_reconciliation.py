@@ -35,6 +35,15 @@ def test_committed_stage1_work_is_consumed_into_snapshot_and_evidence_actions(cl
     assert snapshot["outstanding_paise"] == 100000
     assert snapshot["payment_claims"][0]["evidence_dimensions"]["support_status"] == "DECLARED_ONLY"
     assert snapshot["assessment_status"] == "ASSESSED_WITH_LIMITATIONS"
+    graph_list = client.get("/api/v1/stage2/graph", headers=headers)
+    assert graph_list.status_code == 200, graph_list.text
+    assert any(item["work_event_id"] == str(work_id) for item in graph_list.json())
+    graph = client.get(f"/api/v1/stage2/graph/{work_id}", headers=headers)
+    assert graph.status_code == 200, graph.text
+    assert {node["type"] for node in graph.json()["nodes"]} >= {"WORK_EVENT", "PAYMENT_CLAIM"}
+    assert any(edge["relationship"] == "ALLOCATED_PAYMENT" for edge in graph.json()["edges"])
+    other_worker = client.get(f"/api/v1/stage2/graph/{work_id}", headers=log_in("+919876543218"))
+    assert other_worker.status_code == 404
     worker_id=db.execute("select id from workers where phone=%s",("+919876543219",)).fetchone()[0]
     event=db.execute("select payload from stage2_outbox_events where event_id=%s",(saved.json()["outboxEventId"],)).fetchone()[0]
     duplicate_event_id=uuid4()
@@ -52,6 +61,12 @@ def test_committed_stage1_work_is_consumed_into_snapshot_and_evidence_actions(cl
     assert response.status_code==200,response.text
     assert response.json()["claim_changed"] is False
     assert db.execute("select status from income_inbox_actions where id=%s",(action["id"],)).fetchone()[0]=="RESOLVED"
+    reassessed = client.get(f"/api/v1/stage2/work-events/{work_id}/snapshot", headers=headers)
+    assert reassessed.status_code == 200
+    assert reassessed.json()["worker_review_responses"][0]["choice"] == "KEEP_DECLARATION"
+    revised_graph = client.get(f"/api/v1/stage2/graph/{work_id}", headers=headers).json()
+    assert any(node["type"] == "WORKER_RESPONSE" for node in revised_graph["nodes"])
+    assert db.execute("select count(*) from stage2_outbox_events where worker_id=%s and event_type='financial.reconciliation.updated' and payload->>'trigger'='worker_inbox_response'",(worker_id,)).fetchone()[0] == 1
     assert db.execute("select status from stage2_outbox_events where event_id=%s", (saved.json()["outboxEventId"],)).fetchone()[0] == "DELIVERED"
     assert any(row["event_type"]=="financial.reconciliation.updated" for row in client.get("/api/v1/stage2/outbox",headers=headers).json())
 

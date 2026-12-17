@@ -360,6 +360,17 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
         "select reason_code,category,explanation,record_ids,limitations from stage2_integrity_findings where worker_id=%s and aggregate_id=%s and aggregate_version=%s and status='OPEN' order by reason_code",
         (worker, work_id, work["version"]),
     )
+    review_responses = _all(connection,
+        """select r.id,r.action_id,r.related_version,r.choice,r.note,r.created_at,a.related_type,a.related_id
+           from income_inbox_action_responses r
+           join income_inbox_actions a on a.worker_id=r.worker_id and a.id=r.action_id
+           where r.worker_id=%s and (
+             (a.related_type='WORK_EVENT' and a.related_id=%s) or
+             (a.related_type='PAYMENT_CLAIM' and a.related_id in
+               (select payment_claim_id from allocation_claims where worker_id=%s and work_event_id=%s))
+           ) order by r.created_at,r.id""",
+        (worker, work_id, worker, work_id),
+    )
     supported = sum(v["allocated_paise"] for v in assessment_by_payment.values() if v["evidence_dimensions"]["support_status"] == "LIMITED_CORROBORATION")
     snapshot = {
         "snapshot_id": str(uuid4()), "schema_version": 1, "worker_id": str(worker), "aggregate_type": "WORK_EVENT",
@@ -378,6 +389,9 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
             "quantity":str(line["quantity"]) if line["quantity"] is not None else None,"unit":line["unit"],
             "unit_rate_paise":line["unit_rate_paise"],"agreed_amount_paise":line["agreed_amount_paise"]} for line in lines],
         "payment_claims": list(assessment_by_payment.values()),
+        "worker_review_responses": [{"response_id":str(r["id"]),"action_id":str(r["action_id"]),
+            "related_type":r["related_type"],"related_id":str(r["related_id"]),"related_version":r["related_version"],
+            "choice":r["choice"],"note":r["note"],"recorded_at":_json(r["created_at"])} for r in review_responses],
         "canonical_payment_identity_caveat": "Each payment claim has a stable Stage 2 identity. Worker-reported references create candidate groupings only; equal amounts or dates never merge claims, and issuer-scoped corroboration is not yet connected.",
         "evidence_coverage": {"unique_received_paise": total_payments, "strongly_supported_paise": 0,
             "limited_support_paise": supported,
@@ -684,7 +698,7 @@ def answer_inbox_action(connection:Connection,worker:UUID,action_id:UUID,request
         if existing:
             if existing[0]!=action_id or existing[1]!=choice or existing[2]!=note: raise ValueError("This response request ID was already used for different information")
             return {"action_id":str(action_id),"status":"RECORDED","idempotent":True}
-        action=connection.execute("select related_version,status from income_inbox_actions where worker_id=%s and id=%s for update",(worker,action_id)).fetchone()
+        action=connection.execute("select related_version,status,related_type,related_id from income_inbox_actions where worker_id=%s and id=%s for update",(worker,action_id)).fetchone()
         if not action: raise ValueError("Inbox action was not found")
         if action[0]!=version: raise ValueError("Action version has changed; refresh before responding")
         if action[1] not in {"OPEN","IN_PROGRESS"}: raise ValueError("Inbox action is already closed")
@@ -692,6 +706,24 @@ def answer_inbox_action(connection:Connection,worker:UUID,action_id:UUID,request
         connection.execute("insert into income_inbox_action_responses(worker_id,id,action_id,client_request_id,related_version,choice,note) values (%s,%s,%s,%s,%s,%s,%s)",(worker,response_id,action_id,request_id,version,choice,(note or "")[:500] or None))
         new_status="RESOLVED" if choice=="KEEP_DECLARATION" else "IN_PROGRESS"
         connection.execute("update income_inbox_actions set status=%s,updated_at=now() where worker_id=%s and id=%s",(new_status,worker,action_id))
+        work_id = None
+        if action[2] == "WORK_EVENT":
+            work_id = action[3]
+        elif action[2] == "PAYMENT_CLAIM":
+            row = connection.execute("select work_event_id from allocation_claims where worker_id=%s and payment_claim_id=%s order by work_event_id limit 1",(worker,action[3])).fetchone()
+            work_id = row[0] if row else None
+        if work_id:
+            _reconcile_aggregate(connection,worker,"WORK_EVENT",work_id)
+            snapshot = latest_snapshot(connection,worker,work_id) or {}
+            update_id = uuid5(NAMESPACE_URL,f"kanakku:worker-review:{worker}:{request_id}")
+            connection.execute(
+                """insert into stage2_outbox_events(event_id,worker_id,event_type,schema_version,aggregate_type,aggregate_id,payload)
+                   values (%s,%s,'financial.reconciliation.updated',1,'WORK_EVENT',%s,%s) on conflict(event_id) do nothing""",
+                (update_id,worker,work_id,Jsonb({"worker_id":str(worker),"work_event_id":str(work_id),
+                    "aggregate_version":snapshot.get("aggregate_version"),"snapshot_id":snapshot.get("snapshot_id"),
+                    "schema_version":snapshot.get("schema_version",1),"trigger":"worker_inbox_response",
+                    "response_id":str(response_id),"action_id":str(action_id)})),
+            )
     return {"action_id":str(action_id),"response_id":str(response_id),"status":new_status,"claim_changed":False}
 
 
@@ -705,6 +737,109 @@ def list_relationships(connection:Connection,worker:UUID,aggregate_id:UUID)->lis
     rows=connection.execute("""select from_type,from_id,relationship,to_type,to_id,status,provenance,created_at
         from stage2_relationships where worker_id=%s and (from_id=%s or to_id=%s) order by created_at,id""",(worker,aggregate_id,aggregate_id)).fetchall()
     return [{"from_type":r[0],"from_id":str(r[1]),"relationship":r[2],"to_type":r[3],"to_id":str(r[4]),"status":r[5],"provenance":r[6],"created_at":_json(r[7])} for r in rows]
+
+
+def list_graph_work(connection: Connection, worker: UUID) -> list[dict[str, Any]]:
+    """List only assessed work belonging to the authenticated worker."""
+    rows = connection.execute(
+        """select distinct on (a.aggregate_id) a.aggregate_id,a.snapshot
+           from stage2_assessments a
+           join work_events w on w.worker_id=a.worker_id and w.id=a.aggregate_id
+           where a.worker_id=%s and a.aggregate_type='WORK_EVENT'
+           order by a.aggregate_id,a.aggregate_version desc,a.created_at desc""",
+        (worker,),
+    ).fetchall()
+    result = []
+    for aggregate_id, snapshot in rows:
+        result.append({
+            "work_event_id": str(aggregate_id),
+            "occupation": snapshot.get("occupation"),
+            "work_date": _json(snapshot.get("work_date")),
+            "work_value_paise": snapshot.get("work_value_paise"),
+            "reported_received_paise": snapshot.get("reported_received_paise"),
+            "assessment_status": snapshot.get("assessment_status"),
+            "aggregate_version": snapshot.get("aggregate_version"),
+        })
+    return result
+
+
+def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[str, Any] | None:
+    """Build a review graph from persisted Stage 1 claims and Stage 2 records."""
+    row = connection.execute(
+        """select a.snapshot from stage2_assessments a
+           join work_events w on w.worker_id=a.worker_id and w.id=a.aggregate_id
+           where a.worker_id=%s and a.aggregate_type='WORK_EVENT' and a.aggregate_id=%s
+           order by a.aggregate_version desc,a.created_at desc limit 1""",
+        (worker, work_id),
+    ).fetchone()
+    if row is None:
+        return None
+    snapshot = row[0]
+    nodes: dict[str, dict[str, Any]] = {}
+    edges: list[dict[str, Any]] = []
+
+    def add_node(node_id: str, node_type: str, label: str, detail: str | None = None, status: str | None = None) -> None:
+        nodes[node_id] = {"id": node_id, "type": node_type, "label": label, "detail": detail, "status": status}
+
+    add_node(str(work_id), "WORK_EVENT", f"{snapshot.get('occupation') or 'Work'} activity",
+             f"Work value: {snapshot.get('work_value_paise') if snapshot.get('work_value_paise') is not None else 'unknown'} paise",
+             snapshot.get("completion_status"))
+    for payment in snapshot.get("payment_claims", []):
+        payment_id = str(payment["claim_id"])
+        amount = payment.get("claim_amount_paise")
+        add_node(payment_id, "PAYMENT_CLAIM", f"Reported payment · {amount if amount is not None else 'unknown'} paise",
+                 f"{payment.get('method') or 'method unknown'} · {payment.get('status') or 'status unknown'}",
+                 payment.get("status"))
+        edges.append({"from_id": str(work_id), "relationship": "ALLOCATED_PAYMENT", "to_id": payment_id,
+                      "status": "STAGE1_CLAIM", "explanation": "This worker-reported payment is allocated to the work record."})
+        source_id = payment.get("source_observation_id")
+        if source_id:
+            source_id = str(source_id)
+            add_node(source_id, "SOURCE_OBSERVATION", "Capture source", "Original Stage 1 source observation", "USER_REPORTED")
+            edges.append({"from_id": source_id, "relationship": "ASSERTS", "to_id": payment_id,
+                          "status": "DECLARED", "explanation": "The source observation records the worker's original statement."})
+        for observation in payment.get("evidence_observations", []):
+            evidence_id = str(observation["observation_id"])
+            discrepant = bool(observation.get("discrepancies")) or (
+                observation.get("amount_paise") is not None and amount is not None and observation["amount_paise"] != amount
+            )
+            add_node(evidence_id, "EVIDENCE_OBSERVATION", "Document observation",
+                     f"OCR amount: {observation.get('amount_paise') if observation.get('amount_paise') is not None else 'unknown'} paise · {observation.get('status') or 'status unknown'}",
+                     "CONFLICT" if discrepant else "OBSERVED")
+            edges.append({"from_id": evidence_id, "relationship": "CONTRADICTS" if discrepant else "SUPPORTS",
+                          "to_id": payment_id, "status": "OCR_OBSERVATION",
+                          "explanation": "OCR observations preserve document text; they do not establish issuer authenticity."})
+
+    for finding in snapshot.get("findings", []):
+        finding_id = f"finding:{finding.get('reason_code')}"
+        add_node(finding_id, "INTEGRITY_FINDING", str(finding.get("reason_code", "Finding")).replace("_", " "),
+                 finding.get("explanation"), finding.get("category"))
+        edges.append({"from_id": str(work_id), "relationship": "HAS_FINDING", "to_id": finding_id,
+                      "status": finding.get("category"), "explanation": finding.get("explanation")})
+
+    for response in snapshot.get("worker_review_responses", []):
+        response_id = str(response["response_id"])
+        add_node(response_id, "WORKER_RESPONSE", response.get("choice", "Worker response").replace("_", " "),
+                 response.get("note"), "RECORDED")
+        edges.append({"from_id": response_id, "relationship": "RESPONDS_TO", "to_id": str(response["related_id"]),
+                      "status": "WORKER_ASSERTION", "explanation": "The worker response is retained separately from the original claim."})
+
+    for relation in list_relationships(connection, worker, work_id):
+        if relation["from_type"] == "SOURCE_OBSERVATION" and relation["to_type"] == "WORK_EVENT":
+            source_id = relation["from_id"]
+            add_node(source_id, "SOURCE_OBSERVATION", "Work capture source", "Persisted source relationship", relation["status"])
+            edges.append({"from_id": source_id, "relationship": relation["relationship"], "to_id": relation["to_id"],
+                          "status": relation["status"], "explanation": "Persisted relationship from the Stage 2 consumer."})
+
+    return {
+        "schema_version": 1,
+        "work_event_id": str(work_id),
+        "aggregate_version": snapshot.get("aggregate_version"),
+        "assessment_status": snapshot.get("assessment_status"),
+        "nodes": list(nodes.values()),
+        "edges": edges,
+        "limitations": snapshot.get("limitations", []),
+    }
 
 
 def process_worker_once(pool:ConnectionPool,files_root:Path)->bool:

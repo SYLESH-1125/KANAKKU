@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { router } from 'expo-router';
 import { View } from 'react-native';
 
 import { getStage2Inbox, respondToInboxAction, type InboxAction, type InboxChoice } from '@/api/stage2';
@@ -68,6 +69,7 @@ export function Stage2Inbox() {
         <ThemedText>
           These actions explain what information may help. Stage 1 claims stay recorded as your statements; evidence review is not a loan decision.
         </ThemedText>
+        <Button variant="secondary" title="View my TrustGraph" onPress={() => router.push('/stage2-graph')} />
         {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
         {!token ? <ThemedText>Sign in to view your actions.</ThemedText> : null}
         {token && actions === null ? <ThemedText>Loading actions…</ThemedText> : null}

@@ -66,9 +66,9 @@ On evidence attachment, the worker loads the protected file, runs the existing R
 
 ## Reconciliation output and API
 
-`GET /api/v1/stage2/work-events/{work_event_id}/snapshot` returns the latest worker-authorized, aggregate-versioned JSON snapshot. It contains work value, received and pending values, payment claim and identity references, source/evidence observations, P/A/E dimensions, limitations, open findings, separate expenses and platform settlement components. New assessments upsert by `(worker_id, aggregate_type, aggregate_id, aggregate_version)` and emit a deterministic `financial.reconciliation.updated` event.
+`GET /api/v1/stage2/work-events/{work_event_id}/snapshot` returns the latest worker-authorized, aggregate-versioned JSON snapshot. It contains work value, received and pending values, payment claim and identity references, source/evidence observations, P/A/E dimensions, limitations, open findings, separate expenses and platform settlement components. New assessments upsert by `(worker_id, aggregate_type, aggregate_id, aggregate_version)` and emit a deterministic `financial.reconciliation.updated` event. `GET /api/v1/stage2/graph` lists the authenticated worker's assessed work; `GET /api/v1/stage2/graph/{work_event_id}` returns the selected work's persisted Stage 1/2 records and typed relationships for inspection. The mobile TrustGraph screen reads these routes, allows selecting a work item and inspecting a node's linked relationship explanations. It does not label claims as verified.
 
-`GET /api/v1/stage2/inbox` returns scoped open actions. `POST /api/v1/stage2/inbox/{action_id}/responses` records an idempotent, version-checked worker response; it does not mutate the original financial claim. `GET /api/v1/stage2/relationships/{aggregate_id}` exposes the scoped relationships. `GET /api/v1/stage2/outbox` exposes worker-visible delivery status and bounded error codes.
+`GET /api/v1/stage2/inbox` returns scoped open actions. `POST /api/v1/stage2/inbox/{action_id}/responses` records an idempotent, version-checked worker response; it does not mutate the original financial claim. A response scoped to a work item or its payment triggers a new deterministic assessment pass in the same transaction and emits an idempotent `financial.reconciliation.updated` notification referencing the resulting snapshot. Response history is included in that snapshot and exposed as a separate TrustGraph node. `GET /api/v1/stage2/relationships/{aggregate_id}` exposes the scoped persisted relationships. `GET /api/v1/stage2/outbox` exposes worker-visible delivery status and bounded error codes.
 
 P/A/E are deliberately small deterministic dimensions: payment occurrence, attribution and economic purpose. The current values are declared-only (1) or limited user-supplied document corroboration (2); there is no strong (3) score because there is no issuer-authenticated source adapter. Conflicts are separate from evidence gaps. No fraud probability, credit score or lending decision is computed.
 
@@ -98,7 +98,7 @@ The deterministic policy screen applies the ₹3,00,000 annual household-income 
 | CSV import | LOCAL_VERIFIED | User-supplied row observations retain import provenance and need classification; no automatic income creation. |
 | Household capture | LOCAL_VERIFIED | Own/consented member declarations and calculation persist; no credit decision. |
 | Cooperative / bank / platform records | SIMULATED or USER_SUPPLIED only | No live issuer API/Account Aggregator credentials or authorized organization adapter is connected. |
-| Meta WhatsApp | HELD / DISABLED | No credential, phone change, webhook or live message is part of this work. Existing adapter is not canonical Stage 1 financial capture. |
+| Meta WhatsApp | LIVE_VERIFIED for test messaging | The configured test sender passed provider readiness, Meta callback verification succeeded, and the user confirmed a real inbound `Hi` received a generic reply. Some additional send attempts returned Meta error `131030`. The temporary Quick Tunnel is runtime-only; linked financial writes are not canonical Stage 1 capture and remain disabled. |
 
 ## Deliberate limitations
 
@@ -106,4 +106,5 @@ The deterministic policy screen applies the ₹3,00,000 annual household-income 
 - Household data are not verified against government or lender sources; a short observed period is not a complete annual assessment.
 - `INCOME_INBOX` mobile route handles Stage 2 actions, but legacy sync, receivable and import queues are not yet unified.
 - Existing Stage 3/4 views still read legacy records; use the versioned snapshot API for demonstrations and do not present legacy totals as reconciled income.
+- The worker TrustGraph is a persisted relationship inspector, not a reviewer workbench: it does not provide privileged cross-worker/admin review, manual canonical-payment merge decisions, or issuer-authenticated payment matching.
 - Physical phone recording and second-device customer QR flow have not been verified in this environment.
