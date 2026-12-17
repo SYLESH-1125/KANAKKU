@@ -78,6 +78,13 @@ export type WorkCapture = {
   counterparty?: { displayName?: string };
   workDate?: string;
   dueDate?: string;
+  platformSettlement?: {
+    baseEarningsPaise: number;
+    incentivesPaise: number;
+    grossEarningsPaise: number;
+    deductionsPaise: number;
+    netSettlementPaise: number;
+  };
   completionStatus: 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'UNKNOWN';
   lineItems: {
     id: string;
@@ -85,6 +92,7 @@ export type WorkCapture = {
     serviceLabel: string;
     quantity?: number;
     unit?: string;
+    unitRatePaise?: number;
     agreedAmountPaise: number | null;
     fieldOrigin: 'EXPLICIT' | 'EXTRACTED' | 'DEFAULTED' | 'DERIVED';
   }[];

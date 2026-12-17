@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     enable_cloud_for_real_data: bool = False
     ai_timeout_seconds: int = Field(default=60, ge=1, le=180)
     demo_mode: bool = False
+    enable_stage2_worker: bool = True
 
     # WhatsApp Business Platform (Meta Cloud API). All empty means WhatsApp is switched off.
     # Each also answers to the name Meta's own guides use, e.g. WHATSAPP_ACCESS_TOKEN.

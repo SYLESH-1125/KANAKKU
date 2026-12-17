@@ -6,7 +6,6 @@ import { Card } from '@/components/card';
 import { Detail } from '@/components/detail';
 import { KeptFile } from '@/components/kept-file';
 import { Money } from '@/components/money';
-import { ThemedText } from '@/components/themed-text';
 import type { Direction } from '@/db/records';
 import type { Draft } from '@/drafts/entry-draft';
 import { useI18n, type MessageKey } from '@/i18n';

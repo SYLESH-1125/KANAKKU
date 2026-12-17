@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from app.schemas.base import Model, Moment
 
@@ -65,6 +65,7 @@ class WorkLineInput(Model):
     service_label: ShortLabel
     quantity: Annotated[Decimal, Field(gt=0, max_digits=14, decimal_places=3)] | None = None
     unit: Annotated[str, StringConstraints(max_length=32)] | None = None
+    unit_rate_paise: Annotated[int, Field(gt=0, le=1_00_00_000 * 100)] | None = None
     agreed_amount_paise: Annotated[int, Field(ge=0, le=1_00_00_000 * 100)] | None = None
     field_origin: FieldOrigin = "EXPLICIT"
 
@@ -99,6 +100,22 @@ class CaptureEnvelope(Model):
     unresolved_fields: list[Annotated[str, StringConstraints(max_length=80)]] = Field(default_factory=list, max_length=40)
 
 
+class PlatformSettlement(Model):
+    base_earnings_paise: Annotated[int, Field(ge=0, le=1_00_00_000 * 100)]
+    incentives_paise: Annotated[int, Field(ge=0, le=1_00_00_000 * 100)]
+    gross_earnings_paise: Annotated[int, Field(ge=0, le=1_00_00_000 * 100)]
+    deductions_paise: Annotated[int, Field(ge=0, le=1_00_00_000 * 100)]
+    net_settlement_paise: Annotated[int, Field(ge=0, le=1_00_00_000 * 100)]
+
+    @model_validator(mode="after")
+    def amounts_reconcile(self):
+        if self.base_earnings_paise + self.incentives_paise != self.gross_earnings_paise:
+            raise ValueError("Platform gross must equal base earnings plus incentives")
+        if self.gross_earnings_paise - self.deductions_paise != self.net_settlement_paise:
+            raise ValueError("Platform net settlement must equal gross less deductions")
+        return self
+
+
 class WorkCaptureCreate(Model):
     envelope: CaptureEnvelope
     income_stream_id: UUID
@@ -106,6 +123,7 @@ class WorkCaptureCreate(Model):
     counterparty: CounterpartyInput | None = None
     work_date: date | None = None
     due_date: date | None = None
+    platform_settlement: PlatformSettlement | None = None
     completion_status: Literal["PLANNED", "IN_PROGRESS", "COMPLETED", "CANCELLED", "UNKNOWN"] = "UNKNOWN"
     line_items: Annotated[list[WorkLineInput], Field(min_length=1, max_length=40)]
     payments: list[PaymentInput] = Field(default_factory=list, max_length=40)

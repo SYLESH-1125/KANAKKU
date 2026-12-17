@@ -292,6 +292,8 @@ def create_work_capture(
     agreed, allocated_received, _, _, _ = calculate_settlement(
         body.line_items, body.payments, body.allocations
     )
+    if body.platform_settlement is not None and agreed != body.platform_settlement.net_settlement_paise:
+        raise Problem(422, "PLATFORM_NET_VALUE_MISMATCH", "The agreed platform settlement must equal the reported net payout.")
     if agreed is not None and allocated_received > agreed:
         raise Problem(409, "OVERPAYMENT_REVIEW", "Reported payments exceed the agreed work value; clarify before saving.")
 
@@ -301,11 +303,14 @@ def create_work_capture(
     now = datetime.now(UTC)
     with connection.transaction():
         connection.execute("select pg_advisory_xact_lock(hashtextextended(%s::text, 0))", (worker,))
-        if connection.execute(
-            "select 1 from income_streams where worker_id = %s and id = %s and archived_at is null",
+        stream_row=connection.execute(
+            "select occupation_code from income_streams where worker_id = %s and id = %s and archived_at is null",
             (worker, body.income_stream_id),
-        ).fetchone() is None:
+        ).fetchone()
+        if stream_row is None:
             raise Problem(404, "STREAM_NOT_FOUND", "Income stream not found.")
+        if body.platform_settlement is not None and stream_row[0] != "DELIVERY":
+            raise Problem(422, "PLATFORM_SETTLEMENT_OCCUPATION", "Platform settlement details are supported only for a delivery income stream.")
         for line in body.line_items:
             if line.service_id is not None and connection.execute(
                 "select 1 from worker_services where worker_id = %s and income_stream_id = %s and id = %s",
@@ -377,19 +382,26 @@ def create_work_capture(
         connection.execute(
             """insert into work_events
                  (worker_id, id, income_stream_id, counterparty_id, work_date, completion_status,
-                  capture_status, source_observation_id, capture_id, due_date)
-               values (%s, %s, %s, %s, %s, %s, 'CONFIRMED', %s, %s, %s)""",
+                  capture_status, source_observation_id, capture_id, due_date,
+                  platform_base_earnings_paise,platform_incentives_paise,platform_gross_earnings_paise,
+                  platform_deductions_paise,platform_net_settlement_paise)
+               values (%s, %s, %s, %s, %s, %s, 'CONFIRMED', %s, %s, %s, %s, %s, %s, %s, %s)""",
             (worker, body.work_event_id, body.income_stream_id, counterparty_id, body.work_date,
-             body.completion_status, source_id, capture_id, body.due_date),
+             body.completion_status, source_id, capture_id, body.due_date,
+             body.platform_settlement.base_earnings_paise if body.platform_settlement else None,
+             body.platform_settlement.incentives_paise if body.platform_settlement else None,
+             body.platform_settlement.gross_earnings_paise if body.platform_settlement else None,
+             body.platform_settlement.deductions_paise if body.platform_settlement else None,
+             body.platform_settlement.net_settlement_paise if body.platform_settlement else None),
         )
         for line in body.line_items:
             connection.execute(
                 """insert into work_line_items
                      (worker_id, id, work_event_id, service_id, description, quantity, unit,
-                      agreed_amount_paise, field_origin)
-                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+                      agreed_amount_paise, field_origin, unit_rate_paise)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                 (worker, line.id, body.work_event_id, line.service_id, line.service_label.strip(),
-                 line.quantity, line.unit, line.agreed_amount_paise, line.field_origin),
+                 line.quantity, line.unit, line.agreed_amount_paise, line.field_origin, line.unit_rate_paise),
             )
         legacy_ids: list[UUID] = []
         for payment in body.payments:
@@ -431,6 +443,7 @@ def create_work_capture(
             "work_date": body.work_date.isoformat() if body.work_date else None,
             "due_date": body.due_date.isoformat() if body.due_date else None,
             "completion_status": body.completion_status,
+            "platform_settlement": body.platform_settlement.model_dump(mode="json") if body.platform_settlement else None,
             "line_items": [
                 {"id": str(line.id), "service_id": str(line.service_id) if line.service_id else None,
                  "description": line.service_label, "quantity": str(line.quantity) if line.quantity is not None else None,

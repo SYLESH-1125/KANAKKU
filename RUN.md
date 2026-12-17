@@ -30,6 +30,8 @@ $env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-P
 ..\.tools\python313\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
+The Stage 2 outbox consumer starts with FastAPI by default. Set `KANAKKU_ENABLE_STAGE2_WORKER=false` in `backend/.env` only when intentionally pausing background assessment; the Stage 1 financial capture remains available and events stay pending.
+
 On macOS or Linux use `python3`, `cp` instead of `copy`, and `.venv/bin/python`.
 
 Leave `.env` as it is: with no database address, the server runs in **test mode** with its own private database, made inside `backend/var` on the first start (the first start takes a minute). In test mode the app shows each login code on screen, so no SMS service is needed.
@@ -58,6 +60,18 @@ If the phone cannot connect, allow Node.js through the Windows firewall (private
 npm run typecheck
 npm test -- --runInBand
 ```
+
+For complete local regression verification, run from `backend` with the supplied Python and both existing package directories on `PYTHONPATH`:
+
+```powershell
+$root = (Resolve-Path ..).Path
+$env:PYTHONPATH = (Resolve-Path .tools\site-packages).Path + ';' + (Resolve-Path .venv\Lib\site-packages).Path
+$env:HF_HOME = Join-Path $root '.tools\huggingface'
+& "$root\.tools\python313\python.exe" -m ruff check app tests scripts
+& "$root\.tools\python313\python.exe" -m pytest -q
+```
+
+The API includes worker-scoped Stage 2 snapshot and action endpoints. Use the synthetic worker fixtures only in the configured development/test database. The RBI household screen is informational and does not approve credit. See `docs/STAGE_2_TRUSTGRAPH.md` for endpoint details and the supported source/assessment boundaries.
 
 ### Use the project-local Python supplied for this workspace
 

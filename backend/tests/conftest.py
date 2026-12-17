@@ -8,6 +8,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 os.environ["KANAKKU_DATABASE_URL"] = ""
 os.environ["KANAKKU_LOCAL_DATABASE_DIR"] = str(BACKEND / "var" / "test-postgres")
 os.environ["KANAKKU_FILES_DIR"] = tempfile.mkdtemp(prefix="kanakku-files-")
+os.environ["KANAKKU_ENABLE_STAGE2_WORKER"] = "false"  # Tests drive the durable consumer explicitly.
 # Made-up WhatsApp settings: tests never reach Meta, and these replace any in .env.
 os.environ["KANAKKU_ENABLE_WHATSAPP"] = "true"
 os.environ["KANAKKU_WHATSAPP_TOKEN"] = "test-token"

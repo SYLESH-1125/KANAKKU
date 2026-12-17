@@ -59,6 +59,8 @@ export function Home() {
   // Where things are on the screen, so the tour can point at them.
   const places = useRef<Places>({});
   const place = (stop: keyof Places) => (view: ViewInstance | null) => {
+    // React invokes callback refs during commit; the tour reads this map from an effect.
+    // eslint-disable-next-line react-hooks/refs
     places.current[stop] = view;
   };
   const { percent, next } = profileProgress(profile);
@@ -143,6 +145,12 @@ export function Home() {
       </View>
 
       <View style={styles.group}>
+        <ActionCard
+          icon="check"
+          title="Income Inbox"
+          hint="Review evidence questions, imported records and customer responses."
+          onPress={() => router.push('/stage2')}
+        />
         {value && !started ? (
           // Sits right under the receipt upload, so it must say how it differs from it.
           <ActionCard

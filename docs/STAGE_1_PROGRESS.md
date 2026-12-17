@@ -1,6 +1,6 @@
 # KANAKKU implementation progress
 
-Updated: 2026-12-17. Baseline commit: `ea7b311`.
+Updated: 2026-12-17. Current implementation base: `63e0360`; changes in this pass are uncommitted.
 
 ## Current completion matrix
 
@@ -14,14 +14,15 @@ Updated: 2026-12-17. Baseline commit: `ea7b311`.
 | Gemma E4B / Qwen fallback | LOCAL VERIFIED | One synthetic Gemma structured extraction completed. Gemma abstained on intent; rules preserved the ₹1,500 work value and ₹500/₹400 split. Abstention is not treated as a contradiction. User benchmark remains preliminary (12 cases). |
 | Mobile voice capture | IMPLEMENTED; DEVICE UNVERIFIED | Expo Audio recording, playback, retry, upload and review code exists; TypeScript/Jest/focused ESLint pass. Physical phone journey untested. |
 | Faster Whisper | SYNTHETIC ENGLISH ASR SMOKE VERIFIED | Existing offline Small model transcribed an 11.5s Windows en-IN TTS WAV on CPU INT8/four threads after pinning compatible PyAV. Amounts/methods and future due status survived deterministic parsing; the service name was misheard. Human, Tamil and physical-phone audio remain unverified. |
-| OCR/document understanding | PARTIAL | Existing RapidOCR and evidence upload exist. OCR-to-existing-claim mismatch review is incomplete. |
+| OCR/document understanding | LOCAL_VERIFIED (synthetic OCR parser) | Stage 2 consumes evidence events, stores OCR observations and discrepancies, and opens a review action without changing the claim. Evidence parser integration is exercised with synthetic OCR lines; full image OCR on varied real documents is unverified. |
 | Evidence/customer acknowledgment | API VERIFIED; QR RENDERED, DEVICE SCAN UNVERIFIED | Database-backed flow creates scoped link, opens the public page, accepts a response and updates worker status. Mobile now displays and shares a QR/link. Physical second-device scan remains untested. |
-| CSV history import | BACKEND IMPLEMENTED; MOBILE REVIEW PARTIAL | Import persists review-only source observations and is idempotent; mobile row review/classification is incomplete. |
-| Unified Income Inbox | PARTIAL | Receivables and sync information exist, but requested all-action inbox is incomplete. |
-| Stage 2 reconciliation | HANDOFF IMPLEMENTED; ENGINE MISSING | Atomic outbox events are asserted in the API test; no canonical-payment/reconciliation consumer assesses evidence. |
+| CSV history import | BACKEND LOCAL_VERIFIED; MOBILE REVIEW PARTIAL | CSV rows are normalized with row provenance/reference/date and remain unclassified. Duplicate-safe batch import exists; mobile preview/classification remains incomplete. |
+| Unified Income Inbox | PARTIAL / LOCAL_VERIFIED | Mobile Stage 2 inbox lists actionable findings and records versioned worker responses. It does not yet merge all legacy sync/receivable/import queues into one server query. |
+| Stage 2 reconciliation | MINIMUM ENGINE LOCAL_VERIFIED | Durable outbox consumer creates normalized observations, claim-scoped payment identities, relationships, OCR/customer findings, P/A/E-labeled limited support, actions and versioned snapshots. It is not a fraud engine and does not establish issuer-authenticated canonical payment identities. See `STAGE_2_TRUSTGRAPH.md`. |
+| RBI household assessment | API LOCAL_VERIFIED | Household/member/income/debt/expense declarations persist with consent checks; internal transfers and future financed activity are excluded from income totals. Deterministic microfinance screen covers threshold, repayment ratio and residual cash separately. Not lender approval. |
 | Stage 3 intelligence | LEGACY / PARTIAL | Existing insights/forecast/readiness use legacy mobile records, not reconciled Stage 1 claims. |
 | Stage 4 opportunities/passport | LEGACY / PARTIAL | Existing screens exist; consent-scoped canonical claim sharing and institutional response workflow are incomplete. |
-| Demo personas | IMPLEMENTED IN PRIOR WORK; NOT RESEEDED THIS PASS | Synthetic demo fixture work is documented; this verification did not reset or reseed demo data. |
+| Demo personas | IMPLEMENTED; ENHANCED | Arun has typed gross/incentive/deduction/net settlement; Ramesh milk lines carry unit rates. Persona aggregate seed totals were not reseeded in this pass. |
 | WhatsApp Cloud API | CODE PATH LOCAL-TESTED; META BLOCKED | Signature, verification, linking, text/photo draft flow and fake sender tests pass. Provider now has explicit `KANAKKU_ENABLE_WHATSAPP=false` default. Live Meta remains off; no Meta credentials or public HTTPS webhook are configured. |
 
 ## Environment and model configuration
@@ -35,22 +36,28 @@ Updated: 2026-12-17. Baseline commit: `ea7b311`.
 
 ## Verification from this pass
 
-- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **225 passed** after the PyAV pin and future-balance regression fix.
+- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **238 passed, 1 optional SOCKS dependency warning** in this pass, including additive migrations, database-security checks, Stage 2 consume/retry, CSV source provenance, dairy quantity/rate discrepancy and RBI screening.
 - Stage 1 API lifecycle test: included in the suite; work, two payments, idempotent retry, later settlement, public acknowledgment and outbox assertions passed.
 - Ruff: `.tools/python313/python.exe -m ruff check app tests scripts` — **passed**.
 - Mobile TypeScript: `npm run typecheck` — **passed**.
 - Mobile Jest: **28 suites, 247 tests passed**.
-- Focused ESLint on changed Stage 1 mobile/API files — **passed**.
+- Mobile Expo lint: **passed with one pre-existing unused-import warning** in `src/screens/add/steps/review.tsx`.
 - Offline Whisper initialization and one synthetic English TTS transcription — **passed**. PyAV 19 incompatibility was found and resolved with `av>=11,<19` (local version 18.1.1).
 - Ollama API connection and Gemma structured inference — **passed** on synthetic text. Rules retained the supported financial facts; worker confirmation is still required.
 - WhatsApp regression tests — **22 passed** (full suite includes them); credential-free state is safely disabled and Meta is not called.
 - Latest 100-case rules-only evaluation: **75% intent**, **89% exact receipt totals**, **0 false-received rows**; held-out 20: **95% intent, 100% exact receipt, 0 false-received rows**. This is a synthetic parser benchmark, not production accuracy.
-- Physical phone recording, real Tamil/mixed speech quality, external Meta WhatsApp, second-device QR scan and cross-stage assessed end-to-end remain unverified.
+- Physical phone recording, real Tamil/mixed speech quality, external Meta WhatsApp, second-device QR scan, live provider source adapters and production lender integrations remain unverified.
+
+## Dependency audit
+
+- `npm audit --json`: **26 moderate, 0 high, 0 critical** across the full mobile dependency tree.
+- `npm audit --omit=dev --json`: **24 moderate, 0 high, 0 critical**. Findings include the Expo SDK/dependency chain and `react-native-svg`/`react-native-qrcode-svg`; Jest's direct findings are test tooling, though its transitive tree remains in npm's audit result. npm's suggested Expo 52 and SVG 10 downgrades are incompatible with the current Expo SDK 58 application, so no blind changes were applied. A compatible targeted dependency review remains open.
 
 ## Remaining work
 
 1. Verify audio record/upload/transcription on a physical phone using the LAN backend address; measure English, Tamil and mixed-language output.
 2. Scan the customer acknowledgment QR from a second device. The HTTP lifecycle is database-tested, but device QR rendering is not.
-3. Complete OCR-to-claim discrepancy review, mobile CSV row review and the unified Inbox.
-4. Implement the Stage 2 reconciliation consumer before presenting evidence assessment or canonical payments as functional.
-5. Connect Stage 3/4 outputs to appropriately assessed Stage 2 records before using them for financial decisions.
+3. Complete the mobile CSV row review and unify older sync/receivable queues with Stage 2 actions.
+4. Add issuer-authenticated source adapters and stronger canonical payment matching only after authorized provider access; current identity grouping is claim-scoped or a weak reference candidate.
+5. Connect Stage 3/4 screens to the versioned Stage 2 snapshot before using results for financial decisions; existing screens still use legacy records.
+6. Re-seed and verify synthetic persona totals against PostgreSQL after migration 0017; this pass verified typed components via API test, not a full seed reset.

@@ -4,13 +4,14 @@ from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
 
-from app.api import account, health, links, receipts, stage1, sync, whatsapp
+from app.api import account, health, links, receipts, stage1, stage2, sync, whatsapp
 from app.core.config import get_settings
 from app.core.errors import add_error_handlers
 from app.core.logs import hide_links_in_access_log
 from app.db.connection import open_pool
 from app.db.migrate import migrate
 from app.ingestion.documents.receipt_file import load_reader
+from app.services.stage2 import run_worker as run_stage2_worker
 from app.services.supabase_phone import SupabasePhone
 from app.services.whatsapp_client import WhatsAppClient
 
@@ -28,7 +29,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.whatsapp = WhatsAppClient(settings)
         app.state.supabase = SupabasePhone(settings)
         threading.Thread(target=load_reader, daemon=True).start()
-        yield
+        app.state.stage2_stop = threading.Event()
+        stage2_thread = None
+        if settings.enable_stage2_worker:
+            stage2_thread = threading.Thread(
+                target=run_stage2_worker, args=(pool, settings.files_dir, app.state.stage2_stop),
+                name="kanakku-stage2-outbox", daemon=True,
+            )
+            stage2_thread.start()
+        try:
+            yield
+        finally:
+            app.state.stage2_stop.set()
+            if stage2_thread:
+                stage2_thread.join(timeout=3)
 
 
 def create_app() -> FastAPI:
@@ -43,6 +57,7 @@ def create_app() -> FastAPI:
     api.include_router(links.router)
     api.include_router(whatsapp.router)
     api.include_router(stage1.router)
+    api.include_router(stage2.router)
     app.include_router(api)
     app.include_router(links.pages)
     return app

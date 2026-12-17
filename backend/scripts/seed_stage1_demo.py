@@ -21,6 +21,7 @@ from app.schemas.stage1 import (
     IncomeStreamCreate,
     MovementCaptureCreate,
     PaymentInput,
+    PlatformSettlement,
     WorkCaptureCreate,
     WorkLineInput,
 )
@@ -43,7 +44,9 @@ def capture(
     customer: str | None = None,
     quantity: float | None = None,
     unit: str | None = None,
+    unit_rate_paise: int | None = None,
     content: str | None = None,
+    platform_settlement: PlatformSettlement | None = None,
 ):
     now = datetime.now(UTC)
     line_id = stable(f"{label}:line")
@@ -72,12 +75,14 @@ def capture(
         work_event_id=work_id,
         counterparty={"display_name": customer} if customer else None,
         work_date=date.today(),
+        platform_settlement=platform_settlement,
         completion_status="UNKNOWN",
         line_items=[WorkLineInput(
             id=line_id,
             service_label=description,
             quantity=quantity,
             unit=unit,
+            unit_rate_paise=unit_rate_paise,
             agreed_amount_paise=agreed,
             field_origin="EXPLICIT",
         )],
@@ -198,7 +203,7 @@ def main() -> None:
             arun = workers["Arun"]
             delivery = stage1.create_income_stream(connection, arun, IncomeStreamCreate(occupation_code="DELIVERY", label="Platform delivery"))
             private = stage1.create_income_stream(connection, arun, IncomeStreamCreate(occupation_code="DELIVERY", label="Independent delivery"))
-            capture(connection, arun, delivery.id, "arun-platform", "Platform net settlement", 400_000, [(400_000, "PLATFORM")], content="Synthetic platform statement: base ₹3,500; incentives ₹800; gross ₹4,300; deductions ₹300; net settlement ₹4,000.")
+            capture(connection, arun, delivery.id, "arun-platform", "Platform net settlement", 400_000, [(400_000, "PLATFORM")], content="DEMO DATA — NOT A REAL PLATFORM STATEMENT.", platform_settlement=PlatformSettlement(base_earnings_paise=350_000,incentives_paise=80_000,gross_earnings_paise=430_000,deductions_paise=30_000,net_settlement_paise=400_000))
             capture(connection, arun, private.id, "arun-private", "Private delivery", 70_000, [(45_000, "CASH"), (25_000, "UPI")], customer="Demo customer")
             add_expense(connection, arun, delivery.id, "arun-fuel", 60_000, "FUEL", "Synthetic fuel expense")
             add_expense(connection, arun, delivery.id, "arun-repair", 25_000, "REPAIR", "Synthetic maintenance expense")
@@ -208,8 +213,8 @@ def main() -> None:
 
             ramesh = workers["Ramesh"]
             dairy = stage1.create_income_stream(connection, ramesh, IncomeStreamCreate(occupation_code="DAIRY", label="Cooperative and direct sales"))
-            capture(connection, ramesh, dairy.id, "ramesh-coop", "Cooperative milk supply", 200_000, [(120_000, "BANK")], customer="Demo Village Dairy Cooperative", quantity=50, unit="litres", content="DEMO DATA — NOT A REAL ORGANIZATION RECORD. 50 litres at ₹40/litre; stated value ₹2,000; reported settlement ₹1,200; claimed balance ₹800.")
-            capture(connection, ramesh, dairy.id, "ramesh-direct", "Direct milk sale", 50_000, [(50_000, "CASH")], customer="Demo household", quantity=10, unit="litres")
+            capture(connection, ramesh, dairy.id, "ramesh-coop", "Cooperative milk supply", 200_000, [(120_000, "BANK")], customer="Demo Village Dairy Cooperative", quantity=50, unit="litres", unit_rate_paise=4_000, content="DEMO DATA — NOT A REAL ORGANIZATION RECORD. 50 litres at ₹40/litre; stated value ₹2,000; reported settlement ₹1,200; claimed balance ₹800.")
+            capture(connection, ramesh, dairy.id, "ramesh-direct", "Direct milk sale", 50_000, [(50_000, "CASH")], customer="Demo household", quantity=10, unit="litres", unit_rate_paise=5_000)
             add_expense(connection, ramesh, dairy.id, "ramesh-feed", 40_000, "MATERIALS", "Synthetic cattle feed")
 
         print("Seeded synthetic accounts (development login OTP is shown by the app):")

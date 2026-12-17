@@ -23,7 +23,7 @@ erDiagram
   WORKERS ||--o{ STAGE2_OUTBOX_EVENTS : hands_off
 ```
 
-Actual SQL identifiers are in `migrations/0006_stage1_financial_claims.sql`; names above use its lowercase/plural table names.
+Actual Stage 1 SQL identifiers are in `migrations/0006_stage1_financial_claims.sql`; names above use its lowercase/plural table names. Stage 2 normalized observations, claim-scoped payment identities, relationship edges, findings, actions, assessment snapshots, cash-origin proposals and household declarations are additive migrations `0012`–`0018`. See [Stage 2 TrustGraph](STAGE_2_TRUSTGRAPH.md) for the complete Stage 2 model and caveats.
 
 ## Financial rules
 
@@ -44,4 +44,4 @@ Actual SQL identifiers are in `migrations/0006_stage1_financial_claims.sql`; nam
 
 ## Migration sequence
 
-`0006` adds financial claims and Stage 2 outbox; `0007` safely cascades worker-owned Stage 1 children on explicit account erasure; `0008` handles `due_date` for databases that ran an earlier `0006`; `0009` makes evidence linking idempotent; `0010` adds the explicit synthetic-demo worker marker; `0011` adds import idempotency and row metadata. Production migration commands are additive and must run before application rollout.
+`0006` adds financial claims and Stage 2 outbox; `0007` safely cascades worker-owned Stage 1 children on explicit account erasure; `0008` handles `due_date` for databases that ran an earlier `0006`; `0009` makes evidence linking idempotent; `0010` adds the explicit synthetic-demo worker marker; `0011` adds import idempotency and row metadata; `0012`–`0018` add Stage 2/RBI storage, settlement components, dairy unit rates and RLS. Production migration commands are additive and must run before application rollout.
