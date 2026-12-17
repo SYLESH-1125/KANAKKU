@@ -15,7 +15,7 @@ Updated: 2026-12-17. Baseline commit: `ea7b311`.
 | Mobile voice capture | IMPLEMENTED; DEVICE UNVERIFIED | Expo Audio recording, playback, retry, upload and review code exists; TypeScript/Jest/focused ESLint pass. Physical phone journey untested. |
 | Faster Whisper | SYNTHETIC ENGLISH ASR SMOKE VERIFIED | Existing offline Small model transcribed an 11.5s Windows en-IN TTS WAV on CPU INT8/four threads after pinning compatible PyAV. Amounts/methods and future due status survived deterministic parsing; the service name was misheard. Human, Tamil and physical-phone audio remain unverified. |
 | OCR/document understanding | PARTIAL | Existing RapidOCR and evidence upload exist. OCR-to-existing-claim mismatch review is incomplete. |
-| Evidence/customer acknowledgment | API VERIFIED; QR DEVICE FLOW UNVERIFIED | Database-backed flow creates scoped link, opens the public page, accepts a response and updates worker status. Physical QR scan/second-device path not tested. |
+| Evidence/customer acknowledgment | API VERIFIED; QR RENDERED, DEVICE SCAN UNVERIFIED | Database-backed flow creates scoped link, opens the public page, accepts a response and updates worker status. Mobile now displays and shares a QR/link. Physical second-device scan remains untested. |
 | CSV history import | BACKEND IMPLEMENTED; MOBILE REVIEW PARTIAL | Import persists review-only source observations and is idempotent; mobile row review/classification is incomplete. |
 | Unified Income Inbox | PARTIAL | Receivables and sync information exist, but requested all-action inbox is incomplete. |
 | Stage 2 reconciliation | HANDOFF IMPLEMENTED; ENGINE MISSING | Atomic outbox events are asserted in the API test; no canonical-payment/reconciliation consumer assesses evidence. |

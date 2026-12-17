@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
 import { Share, View } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 
 import {
   createIncomeStream,
@@ -97,6 +98,7 @@ export function Stage1Capture() {
   const [result, setResult] = useState<WorkCaptureResult | null>(null);
   const [evidenceResult, setEvidenceResult] = useState<EvidenceAttachResult | null>(null);
   const [confirmationUrl, setConfirmationUrl] = useState('');
+  const [confirmationExpiresAt, setConfirmationExpiresAt] = useState('');
   const [confirmationWorkId, setConfirmationWorkId] = useState('');
   const [confirmationStatus, setConfirmationStatus] = useState<ConfirmationStatus | null>(null);
   const [receivables, setReceivables] = useState<Receivable[]>([]);
@@ -340,12 +342,18 @@ export function Stage1Capture() {
       setConfirmationStatus({ status: 'AWAITING_RESPONSE', response: null, respondedAt: null });
       const url = `${siteUrl()}${link.path}`;
       setConfirmationUrl(url);
+      setConfirmationExpiresAt(link.expiresAt);
       await Share.share({ message: `Please review this KANAKKU work record: ${url}`, url });
     } catch {
       setProblem(t('stage1Error'));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function shareCustomerConfirmation() {
+    if (!confirmationUrl) return;
+    await Share.share({ message: `Please review this KANAKKU work record: ${confirmationUrl}`, url: confirmationUrl });
   }
 
   async function refreshCustomerConfirmation(workEventId = confirmationWorkId) {
@@ -513,8 +521,16 @@ export function Stage1Capture() {
             <Button variant="secondary" title={t('stage1AttachEvidence')} onPress={chooseEvidence} loading={busy} />
           )}
           <Button variant="secondary" title="Request customer acknowledgment" onPress={() => requestCustomerConfirmation(result.workEventId)} loading={busy} />
-          {confirmationUrl ? <ThemedText selectable>{confirmationUrl}</ThemedText> : null}
-          {confirmationUrl ? <Button variant="quiet" title="Refresh acknowledgment status" onPress={refreshCustomerConfirmation} /> : null}
+          {confirmationWorkId === result.workEventId && confirmationUrl ? (
+            <View style={styles.qrCard}>
+              <ThemedText variant="bodyStrong">Customer acknowledgment QR</ThemedText>
+              <QRCode value={confirmationUrl} size={192} backgroundColor="#FFFFFF" color="#111827" />
+              <ThemedText selectable>{confirmationUrl}</ThemedText>
+              {confirmationExpiresAt ? <ThemedText variant="small">Expires {new Date(confirmationExpiresAt).toLocaleString()}</ThemedText> : null}
+              <Button variant="quiet" title="Share acknowledgment link" onPress={shareCustomerConfirmation} />
+              <Button variant="quiet" title="Refresh acknowledgment status" onPress={refreshCustomerConfirmation} />
+            </View>
+          ) : null}
           {confirmationStatus?.status === 'RESPONDED' ? <ThemedText>Customer response: {confirmationStatus.response}</ThemedText> : null}
           {confirmationStatus?.status === 'AWAITING_RESPONSE' ? <ThemedText>Awaiting customer response</ThemedText> : null}
         </View>
@@ -537,6 +553,15 @@ export function Stage1Capture() {
           <ThemedText>Reported received: ₹{(item.reportedReceivedPaise / 100).toFixed(2)}</ThemedText>
           <ThemedText>{item.outstandingPaise === null ? 'Agreed work amount is incomplete' : `Outstanding: ₹${(item.outstandingPaise / 100).toFixed(2)}`}</ThemedText>
           <Button variant="quiet" title="Request customer acknowledgment" onPress={() => requestCustomerConfirmation(item.workEventId)} loading={busy} />
+          {confirmationWorkId === item.workEventId && confirmationUrl ? (
+            <View style={styles.qrCard}>
+              <ThemedText variant="bodyStrong">Customer acknowledgment QR</ThemedText>
+              <QRCode value={confirmationUrl} size={192} backgroundColor="#FFFFFF" color="#111827" />
+              <ThemedText selectable>{confirmationUrl}</ThemedText>
+              {confirmationExpiresAt ? <ThemedText variant="small">Expires {new Date(confirmationExpiresAt).toLocaleString()}</ThemedText> : null}
+              <Button variant="quiet" title="Share acknowledgment link" onPress={shareCustomerConfirmation} />
+            </View>
+          ) : null}
           {confirmationWorkId === item.workEventId && confirmationStatus?.status === 'RESPONDED' ? <ThemedText>Customer response: {confirmationStatus.response}</ThemedText> : null}
           {confirmationWorkId === item.workEventId && confirmationUrl ? <Button variant="quiet" title="Refresh acknowledgment status" onPress={() => refreshCustomerConfirmation(item.workEventId)} /> : null}
           {settleWorkId === item.workEventId ? (
@@ -557,4 +582,5 @@ export function Stage1Capture() {
 
 const useStyles = makeStyles((colors) => ({
   summary: { gap: spacing.xs, padding: spacing.md, borderRadius: 16, backgroundColor: colors.paper },
+  qrCard: { alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: 12, backgroundColor: colors.paper },
 }));
