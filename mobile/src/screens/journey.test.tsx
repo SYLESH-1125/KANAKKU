@@ -17,7 +17,7 @@ import { Setup } from './setup';
 
 jest.useFakeTimers();
 
-const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
 let mockParams: Record<string, string> = {};
 let mockDb: SQLiteDatabase;
 
@@ -37,6 +37,7 @@ const today = toDay(new Date());
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  mockRouter.canGoBack.mockReturnValue(true);
   mockParams = {};
   updateProfile(emptyProfile);
   mockDb = openTestDatabase();
@@ -170,6 +171,15 @@ test('changing one answer from Profile goes straight back', async () => {
   await press('UPI', 'checkbox');
   await press('Save');
   expect(mockRouter.back).toHaveBeenCalled();
+});
+
+test('a setup deep link without back history returns to Home after saving', async () => {
+  mockRouter.canGoBack.mockReturnValue(false);
+  updateProfile({ welcomed: true, name: 'Meena', state: 'Kerala', occupations: ['TUTOR'] });
+  await open(<Setup />, { step: 'work' });
+  await press('Save');
+  expect(mockRouter.back).not.toHaveBeenCalled();
+  expect(mockRouter.replace).toHaveBeenCalledWith('/');
 });
 
 test('a new worker sees the first step, not empty totals or charts', async () => {

@@ -3,7 +3,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
-import { askForCode, checkCode, endSession, saveSession, type CodeSent } from '@/account/session';
+import { askForCode, checkCode, endSession, saveSession, useSession, type CodeSent } from '@/account/session';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Field } from '@/components/field';
@@ -73,10 +73,15 @@ export function Login() {
       await saveSession(session);
       playIntro();
       setStep({ at: 'getting' });
-      // If this fails the worker is still signed in, and it is tried again by itself.
+      // Offline sync retries later; a revoked session instead returns to sign-in.
       await syncNow(db);
+      if (useSession.getState().session?.token !== session.token) {
+        setStep({ at: 'number' });
+        setProblem('signInAgain');
+        return;
+      }
       const { welcomed, name } = useProfile.getState();
-      if (welcomed) router.back();
+      if (welcomed) router.replace('/');
       // A returning worker's answers have arrived, so the welcome questions are not needed.
       else if (!isNew && name) endWelcome();
       else router.replace({ pathname: '/welcome/[step]', params: { step: 'details' } });

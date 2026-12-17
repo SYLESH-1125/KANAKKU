@@ -85,7 +85,7 @@ function Screens() {
   };
   return (
     <Stack
-      screenOptions={({ navigation }) => ({
+      screenOptions={() => ({
         headerStyle: { backgroundColor: colors.sky },
         headerShadowVisible: false,
         headerTintColor: colors.brand,
@@ -101,14 +101,16 @@ function Screens() {
             <RoundButton
               mark="back"
               label={t('goBack')}
-              // A screen opened by a link has nothing behind it, so it leads to Home.
-              onPress={() => (navigation.canGoBack() ? navigation.goBack() : router.replace('/'))}
+              // A deep link may have no back history; use the active onboarding/Home entry.
+              onPress={() => (router.canGoBack()
+                ? router.back()
+                : router.replace(welcomed ? '/' : '/welcome/hello'))}
             />
           </View>
         ),
       })}>
       {/* A new worker sees only the welcome. Finishing it swaps in the rest of the app. */}
-      <Stack.Protected guard={!welcomed}>
+      <Stack.Protected guard={!welcomed} redirectTo="(tabs)">
         <Stack.Screen
           name="welcome/[step]"
           options={({ route }) => {
@@ -118,7 +120,9 @@ function Screens() {
           }}
         />
       </Stack.Protected>
-      <Stack.Protected guard={welcomed}>
+      <Stack.Protected
+        guard={welcomed}
+        redirectTo={{ name: 'welcome/[step]', params: { step: 'hello' } }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="stage1" options={{ title: t('stage1Title') }} />
         <Stack.Screen name="stage1-import" options={{ title: 'Import history' }} />

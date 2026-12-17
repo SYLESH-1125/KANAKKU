@@ -59,6 +59,10 @@ npx expo start
 
 Scan the QR code with Expo Go on the phone. The app uses Expo's LAN hostname with FastAPI port `8000` by default (not Metro's port). Set `EXPO_PUBLIC_API_URL` if using a different backend host, or `EXPO_PUBLIC_API_PORT` if using a different API port. Customer links also need a LAN-reachable URL; `localhost` will not work on a second phone.
 
+On a fresh phone, `/` opens the welcome flow. After the worker finishes or skips onboarding, it opens Home. Sign-in starts from the welcome flow or Profile; a returning worker goes to Home, while a new worker continues setup. Interrupted legacy-record sync retains local records and retries separately. Stage 1 capture, Income Inbox and TrustGraph require a valid server session. A link to a protected page before onboarding returns to the welcome screen.
+
+If Expo Go still shows an older route after updating the app, stop the **Expo** terminal with Ctrl+C, then run `npx expo start --clear` from `mobile` and reopen the project QR. This clears Metro's bundle cache; it does not erase the phone's SQLite records or server data. The startup warning `Protected guard blocks the route` was caused by a missing welcome/Home redirect and is fixed in the root layout. A standalone `GO_BACK` warning was caused by navigating back after the login route disappeared; login now selects Home explicitly. Do not clear app storage just to fix these routing warnings.
+
 If the phone cannot connect, allow Node.js through the Windows firewall (private networks), or run `npx expo start --tunnel`.
 
 ## 4. Optional checks

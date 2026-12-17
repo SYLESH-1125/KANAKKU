@@ -85,7 +85,10 @@ export function Setup() {
     }
     const missing = profileProgress(useProfile.getState()).next;
     // A step left unfinished on purpose must not bring the worker back to itself.
-    if (params.only || !missing || missing === step) router.back();
+    if (params.only || !missing || missing === step) {
+      if (router.canGoBack()) router.back();
+      else router.replace('/');
+    }
     else router.replace({ pathname: '/setup/[step]', params: { step: missing } });
   }
 

@@ -48,7 +48,7 @@ export function Stage2EvidenceScreen() {
       {saved ? <ThemedText>Evidence saved. Stage 2 will reassess the linked record.</ThemedText> :
         <Button title="Choose receipt image" onPress={() => void upload()} disabled={!token || !valid} loading={busy} />}
       {workId ? <Button variant="secondary" title="View updated TrustGraph" onPress={() => router.replace({ pathname: '/stage2-graph', params: { workId } })} /> : null}
-      <Button variant="quiet" title="Back to Income Inbox" onPress={() => router.back()} />
+      <Button variant="quiet" title="Back to Income Inbox" onPress={() => router.replace('/stage2')} />
     </View>
   </StackScreen>;
 }
