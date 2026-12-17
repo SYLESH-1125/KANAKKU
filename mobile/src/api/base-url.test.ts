@@ -1,5 +1,6 @@
-import { apiBaseUrl } from './base-url';
+import { apiBaseUrl, siteUrl } from './base-url';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { Platform } from 'react-native';
 
 jest.mock('expo-constants', () => ({
   __esModule: true,
@@ -11,6 +12,7 @@ const oldUrl = process.env.EXPO_PUBLIC_API_URL;
 const oldPort = process.env.EXPO_PUBLIC_API_PORT;
 
 afterEach(() => {
+  Object.assign(Platform, { OS: 'android' });
   if (oldUrl === undefined) delete process.env.EXPO_PUBLIC_API_URL;
   else process.env.EXPO_PUBLIC_API_URL = oldUrl;
   if (oldPort === undefined) delete process.env.EXPO_PUBLIC_API_PORT;
@@ -33,5 +35,20 @@ describe('API base URL', () => {
   it('normalizes an explicit backend URL trailing slash', () => {
     process.env.EXPO_PUBLIC_API_URL = 'https://kanakku.example/';
     expect(apiBaseUrl()).toBe('https://kanakku.example/api/v1');
+    expect(siteUrl()).toBe('https://kanakku.example');
+  });
+
+  it('builds customer links on the FastAPI host for an Android phone', () => {
+    delete process.env.EXPO_PUBLIC_API_URL;
+    delete process.env.EXPO_PUBLIC_API_PORT;
+    expect(siteUrl()).toBe('http://192.168.1.24:8000');
+  });
+
+  it('builds local Expo web QR links on FastAPI rather than Metro', () => {
+    delete process.env.EXPO_PUBLIC_API_URL;
+    process.env.EXPO_PUBLIC_API_PORT = '8002';
+    Object.assign(Platform, { OS: 'web' });
+    Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:', hostname: 'localhost' } });
+    expect(siteUrl()).toBe('http://localhost:8002');
   });
 });

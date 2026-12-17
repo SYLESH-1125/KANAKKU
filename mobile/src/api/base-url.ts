@@ -2,8 +2,14 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 /** The address customers open links at. It is the API's address without its path. */
-export const siteUrl = () =>
-  Platform.OS === 'web' ? window.location.origin : apiBaseUrl().replace(/\/api\/v1$/, '');
+export const siteUrl = () => {
+  if (process.env.EXPO_PUBLIC_API_URL) return apiBaseUrl().replace(/\/api\/v1$/, '');
+  if (Platform.OS === 'web') {
+    const port = process.env.EXPO_PUBLIC_API_PORT ?? '8000';
+    return `${window.location.protocol}//${window.location.hostname}:${port}`;
+  }
+  return apiBaseUrl().replace(/\/api\/v1$/, '');
+};
 
 /**
  * In development, use the Expo LAN hostname with the FastAPI port.

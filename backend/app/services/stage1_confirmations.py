@@ -29,7 +29,8 @@ def _hash(token: str) -> bytes:
 
 
 def create_link(
-    connection: Connection, worker: UUID, work_id: UUID, language: str
+    connection: Connection, worker: UUID, work_id: UUID, language: str,
+    payment_id: UUID | None = None,
 ) -> tuple[ConfirmationLink, str]:
     token = secrets.token_urlsafe(32)
     request_id = uuid4()
@@ -40,6 +41,24 @@ def create_link(
         ).fetchone()
         if work is None:
             raise Problem(404, "WORK_NOT_FOUND", "Work claim not found.")
+        target_type, target_id, version = "WORK_EVENT", work_id, work[0]
+        if payment_id is not None:
+            payment = connection.execute(
+                """select p.version from payment_claims p join allocation_claims a
+                     on a.worker_id=p.worker_id and a.payment_claim_id=p.id
+                   where p.worker_id=%s and p.id=%s and a.work_event_id=%s
+                     and p.reported_status='REPORTED_RECEIVED'""",
+                (worker, payment_id, work_id),
+            ).fetchone()
+            if payment is None:
+                raise Problem(404, "PAYMENT_NOT_FOUND", "Payment claim is not allocated to this work.")
+            allocated_works = connection.execute(
+                "select count(distinct work_event_id) from allocation_claims where worker_id=%s and payment_claim_id=%s",
+                (worker, payment_id),
+            ).fetchone()[0]
+            if allocated_works != 1:
+                raise Problem(409, "PAYMENT_LINK_SCOPE", "Use a work acknowledgment for a payment shared across jobs.")
+            target_type, target_id, version = "PAYMENT_CLAIM", payment_id, payment[0]
         (count,) = connection.execute(
             """select count(*) from confirmation_requests
                where worker_id = %s and created_at > now() - interval '1 day'""",
@@ -49,21 +68,38 @@ def create_link(
             raise Problem(429, "TOO_MANY_CONFIRMATION_LINKS", "Try again later.")
         connection.execute(
             """update confirmation_requests set expires_at = now()
-               where worker_id = %s and target_type = 'WORK_EVENT' and target_id = %s
+               where worker_id = %s and target_type = %s and target_id = %s
                  and answered_at is null and expires_at > now()""",
-            (worker, work_id),
+            (worker, target_type, target_id),
         )
         (expires,) = connection.execute(
             """insert into confirmation_requests
                  (worker_id, id, token_hash, target_type, target_id, claim_version, language, expires_at)
-               values (%s, %s, %s, 'WORK_EVENT', %s, %s, %s, now() + %s)
+               values (%s, %s, %s, %s, %s, %s, %s, now() + %s)
                returning expires_at""",
-            (worker, request_id, _hash(token), work_id, work[0], language, LIFETIME),
+            (worker, request_id, _hash(token), target_type, target_id, version, language, LIFETIME),
         ).fetchone()
     return ConfirmationLink(request_id=request_id, path=f"/c/claim/{token}", expires_at=expires), token
 
 
 def _record(connection: Connection, token: str):
+    target = connection.execute(
+        "select target_type from confirmation_requests where token_hash=%s", (_hash(token),)
+    ).fetchone()
+    if target and target[0] == "PAYMENT_CLAIM":
+        return connection.execute(
+            """select r.worker_id,r.id,r.target_id,r.claim_version,r.language,
+                      coalesce(w.profile->>'name','A KANAKKU worker'),
+                      'Reported ' || p.payment_method || ' payment',
+                      null::bigint,p.amount_paise,r.expires_at,r.target_type
+                 from confirmation_requests r
+                 join workers w on w.id=r.worker_id
+                 join payment_claims p on p.worker_id=r.worker_id and p.id=r.target_id
+                where r.token_hash=%s and r.target_type='PAYMENT_CLAIM'
+                  and r.answered_at is null and r.expires_at>now()
+                  and p.version=r.claim_version and p.reported_status='REPORTED_RECEIVED'""",
+            (_hash(token),),
+        ).fetchone()
     return connection.execute(
         """select r.worker_id, r.id, r.target_id, r.claim_version, r.language,
                   coalesce(w.profile ->> 'name', 'A KANAKKU worker') as worker_name,
@@ -74,7 +110,7 @@ def _record(connection: Connection, token: str):
                     join payment_claims p on p.worker_id = a.worker_id and p.id = a.payment_claim_id
                     where a.worker_id = r.worker_id and a.work_event_id = r.target_id
                       and p.reported_status = 'REPORTED_RECEIVED'), 0) as received,
-                  r.expires_at
+                  r.expires_at,r.target_type
            from confirmation_requests r join workers w on w.id = r.worker_id
            left join work_line_items l on l.worker_id = r.worker_id and l.work_event_id = r.target_id
            where r.token_hash = %s and r.target_type = 'WORK_EVENT'
@@ -92,7 +128,7 @@ def public_claim(connection: Connection, token: str) -> PublicConfirmation | Non
     row = _record(connection, token)
     if row is None:
         return None
-    _, _, _, _, language, name, description, agreed, received, _ = row
+    _, _, _, _, language, name, description, agreed, received, _, _ = row
     return PublicConfirmation(
         worker_name=name,
         work_description=description,
@@ -110,7 +146,16 @@ def answer(
         row = _record(connection, token)
         if row is None:
             return False
-        worker, request_id, target_id, version, _, _, _, _, _, _ = row
+        worker, request_id, target_id, version, _, _, _, _, _, _, target_type = row
+        work_id = target_id
+        if target_type == "PAYMENT_CLAIM":
+            allocation = connection.execute(
+                """select distinct work_event_id from allocation_claims
+                   where worker_id=%s and payment_claim_id=%s""", (worker, target_id)
+            ).fetchall()
+            if len(allocation) != 1:
+                return False
+            work_id = allocation[0][0]
         answer_id = uuid4()
         connection.execute(
             "update confirmation_requests set answered_at = now() where worker_id = %s and id = %s",
@@ -124,8 +169,9 @@ def answer(
         )
         payload = {
             "workerId": str(worker),
-            "targetType": "WORK_EVENT",
+            "targetType": target_type,
             "targetId": str(target_id),
+            "workEventId": str(work_id),
             "claimVersion": version,
             "responseId": str(answer_id),
             "response": body.response,
@@ -134,7 +180,7 @@ def answer(
             """insert into stage2_outbox_events
                  (event_id, worker_id, event_type, aggregate_type, aggregate_id, payload)
                values (%s, %s, 'counterparty.responded', 'WORK_EVENT', %s, %s)""",
-            (uuid4(), worker, target_id, Jsonb(payload)),
+            (uuid4(), worker, work_id, Jsonb(payload)),
         )
     return True
 

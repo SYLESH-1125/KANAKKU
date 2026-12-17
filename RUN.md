@@ -26,11 +26,21 @@ copy .env.example .env
 For this workspace, use the supplied Python 3.13.17 and the project's already installed dependencies instead. The `.venv` launcher points to a Python installation that is not accessible in this environment. From `backend`:
 
 ```powershell
+& .\start-dev.ps1
+```
+
+The script checks for a running server and uses the correct package order. The equivalent manual command is:
+
+```powershell
 $env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path .tools\site-packages).Path
 ..\.tools\python313\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
+Keep `.venv\Lib\site-packages` first. The `.tools` copy of `click` can raise `PermissionError` for the normal Windows account; the installed `.venv` copy imports successfully. Check `& '..\.tools\python313\python.exe' -c 'import click, uvicorn; print(click.__file__)'` if startup fails. Do not change folder ownership or Windows security settings for this issue.
+
 The Stage 2 outbox consumer starts with FastAPI by default. Set `KANAKKU_ENABLE_STAGE2_WORKER=false` in `backend/.env` only when intentionally pausing background assessment; the Stage 1 financial capture remains available and events stay pending.
+
+For WhatsApp webhook verification, a GET with a missing or incorrect webhook verify token must return HTTP 403. A GET using the token configured in `backend/.env` must return HTTP 200 and echo the challenge. This token is separate from the Meta API access token; do not paste either into logs or chat. Keep the restricted ingress and tunnel on their existing processes when restarting only FastAPI.
 
 On macOS or Linux use `python3`, `cp` instead of `copy`, and `.venv/bin/python`.
 
@@ -65,7 +75,7 @@ For complete local regression verification, run from `backend` with the supplied
 
 ```powershell
 $root = (Resolve-Path ..).Path
-$env:PYTHONPATH = (Resolve-Path .tools\site-packages).Path + ';' + (Resolve-Path .venv\Lib\site-packages).Path
+$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path .tools\site-packages).Path
 $env:HF_HOME = Join-Path $root '.tools\huggingface'
 & "$root\.tools\python313\python.exe" -m ruff check app tests scripts
 & "$root\.tools\python313\python.exe" -m pytest -q

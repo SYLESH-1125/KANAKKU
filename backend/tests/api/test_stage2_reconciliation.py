@@ -390,9 +390,10 @@ def test_receipt_and_bank_reference_link_one_claim_without_merging_equal_payment
         data={"client_request_id": str(uuid4()), "source_name": "Synthetic bank observation"},
         files={"file": ("statement.csv", b"date,description,amount,direction,reference\n2026-11-02,Customer transfer,400.00,CREDIT,123456789012\n", "text/csv")})
     assert imported.status_code == 201, imported.text
-    link = client.post(f"/api/v1/stage1/work-events/{work_id}/confirmation-links",
+    link = client.post(f"/api/v1/stage1/work-events/{work_id}/payments/{first_id}/confirmation-links",
         headers=headers, json={"language": "en"})
     assert link.status_code == 201, link.text
+    assert "400.00" in client.get(link.json()["path"]).text
     response = client.post(link.json()["path"], data={"response": "CONFIRMED", "note": "I paid for the work"})
     assert response.status_code == 200, response.text
     for _ in range(20):
@@ -422,6 +423,11 @@ def test_receipt_and_bank_reference_link_one_claim_without_merging_equal_payment
     assert {"PAYMENT_IDENTITY", "CUSTOMER_ASSERTION", "SOURCE_OBSERVATION"} <= {node["type"] for node in graph["nodes"]}
     assert any(edge["relationship"] == "REPRESENTS" and edge["to_id"] == str(first_identity[1]) for edge in graph["edges"])
     assert any(edge["relationship"] == "DERIVED_FROM" and edge["status"] == "SAME_SOURCE" for edge in graph["edges"])
+    assert any(edge["relationship"] == "POSSIBLY_SAME_AS" and edge["status"] == "LIMITED_ASSERTION"
+               and edge["to_id"] == str(first_identity[1]) for edge in graph["edges"])
+    activity_kinds = {event["kind"] for event in graph["activity"]}
+    assert {"WORK_CAPTURED", "PAYMENT_REPORTED", "EVIDENCE_ATTACHED", "CUSTOMER_RESPONDED", "REASSESSED"} <= activity_kinds
+    assert all(event["at"] and event["record_id"] for event in graph["activity"])
     profile = client.get("/api/v1/stage2/financial-profile", headers=headers).json()
     assert profile["reported_received_paise"] == 80000
     assert profile["established_canonical_receipts_paise"] == 40000
@@ -495,6 +501,10 @@ def test_recurring_tuition_same_payer_and_amount_keeps_distinct_payments(client,
             "allocations": [{"paymentClaimId": str(payment_id), "workLineItemId": str(line_id), "allocatedPaise": 90000}],
         })
         assert saved.status_code == 201, saved.text
+        link = client.post(f"/api/v1/stage1/work-events/{work_id}/confirmation-links",
+            headers=headers, json={"language": "en"})
+        assert link.status_code == 201, link.text
+        assert client.post(link.json()["path"], data={"response": "CONFIRMED"}).status_code == 200
         works.append(work_id)
     for _ in range(12):
         if not stage2.process_one(db, client.app.state.settings.files_dir):
@@ -503,5 +513,36 @@ def test_recurring_tuition_same_payer_and_amount_keeps_distinct_payments(client,
     assert profile["reported_received_paise"] == 180000
     assert profile["unique_received_claim_count"] == 2
     assert profile["unresolved_payment_identity_count"] == 2
+    assert profile["established_canonical_receipts_paise"] == 0
+    worker_graph = client.get("/api/v1/stage2/graph/worker", headers=headers).json()
+    assert any(edge["relationship"] == "POSSIBLY_SAME_AS" and edge["status"] == "IDENTITY_UNRESOLVED"
+               for edge in worker_graph["edges"])
+    assert sum(node["type"] == "CUSTOMER_ASSERTION" for node in worker_graph["nodes"]) == 2
+    assert all(client.get(f"/api/v1/stage2/work-events/{work_id}/snapshot", headers=headers)
+        .json()["payment_claims"][0]["evidence_dimensions"]["support_status"] != "STRONG_SUPPORT"
+        for work_id in works)
     assert all(not any(f["category"] == "CONTRADICTION" for f in client.get(
         f"/api/v1/stage2/work-events/{work_id}/snapshot", headers=headers).json()["findings"]) for work_id in works)
+
+
+def test_payment_scoped_customer_link_rejects_stale_claim_and_other_worker(client, log_in, db):
+    headers = log_in("+919876543202")
+    stream = client.post("/api/v1/stage1/income-streams", headers=headers,
+        json={"occupationCode": "TAILOR", "label": "Tailoring"}).json()
+    work_id, line_id, payment_id = uuid4(), uuid4(), uuid4()
+    saved = client.post("/api/v1/stage1/captures/work", headers=headers, json={
+        "envelope": {"clientRequestId": str(uuid4()), "capturedAt": datetime.now(UTC).isoformat()},
+        "incomeStreamId": stream["id"], "workEventId": str(work_id),
+        "lineItems": [{"id": str(line_id), "serviceLabel": "Alteration", "agreedAmountPaise": 40000}],
+        "payments": [{"id": str(payment_id), "amountPaise": 40000, "paymentMethod": "UPI"}],
+        "allocations": [{"paymentClaimId": str(payment_id), "workLineItemId": str(line_id), "allocatedPaise": 40000}],
+    })
+    assert saved.status_code == 201, saved.text
+    endpoint = f"/api/v1/stage1/work-events/{work_id}/payments/{payment_id}/confirmation-links"
+    assert client.post(endpoint, headers=log_in("+919876543201"), json={"language": "en"}).status_code == 404
+    link = client.post(endpoint, headers=headers, json={"language": "en"})
+    assert link.status_code == 201, link.text
+    assert client.get(link.json()["path"]).status_code == 200
+    db.execute("update payment_claims set version=version+1 where id=%s", (payment_id,))
+    assert client.get(link.json()["path"]).status_code == 410
+    assert client.post(link.json()["path"], data={"response": "CONFIRMED"}).status_code == 410

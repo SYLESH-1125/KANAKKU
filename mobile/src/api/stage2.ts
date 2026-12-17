@@ -54,6 +54,7 @@ export type TrustGraph = {
   assessment_status: string;
   nodes: TrustGraphNode[];
   edges: TrustGraphEdge[];
+  activity?: { at: string; kind: string; record_id: string; detail: string }[];
   limitations: string[];
 };
 

@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
-import { Pressable, TextInput, View } from 'react-native';
+import { Pressable, Share, TextInput, View } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 
+import { siteUrl } from '@/api/base-url';
+import { createPaymentConfirmationLink } from '@/api/stage1';
 import { getHouseholdTrustGraph, getTrustGraph, getTrustGraphWork, getWorkerTrustGraph, rejectPaymentMatch, type GraphWork, type TrustGraph, type TrustGraphNode } from '@/api/stage2';
 import { useSession } from '@/account/session';
 import { Button } from '@/components/button';
@@ -31,6 +34,7 @@ export function TrustGraphScreen() {
   const [dateFilter, setDateFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'settled' | 'unknown'>('all');
   const [matchReason, setMatchReason] = useState('');
+  const [paymentLink, setPaymentLink] = useState<{ paymentId: string; url: string } | null>(null);
 
   const loadGraph = useCallback(async (id: string) => {
     if (!token || !id) return;
@@ -39,6 +43,7 @@ export function TrustGraphScreen() {
       const result = await getTrustGraph(token, id);
       setGraph(result);
       setSelected(result.nodes[0] ?? null);
+      setPaymentLink(null);
       setProblem('');
     } catch {
       setProblem('Could not load this saved relationship graph. Refresh when connected.');
@@ -122,6 +127,18 @@ export function TrustGraphScreen() {
       setProblem('The match decision was not confirmed. Refresh and try again.');
     } finally { setBusy(false); }
   };
+  const requestPaymentResponse = async () => {
+    if (!token || !selected || selected.type !== 'PAYMENT_CLAIM' || !workId) return;
+    setBusy(true);
+    try {
+      const link = await createPaymentConfirmationLink(token, workId, selected.id, 'en');
+      const url = `${siteUrl()}${link.path}`;
+      setPaymentLink({ paymentId: selected.id, url });
+      setProblem('');
+    } catch {
+      setProblem('Could not create a payment-scoped customer link. Refresh this transaction and try again.');
+    } finally { setBusy(false); }
+  };
   const filteredWorks = works.filter((work) => {
     if (search && !`${work.occupation} ${work.work_date} ${work.work_event_id}`.toLowerCase().includes(search.toLowerCase())) return false;
     if (occupationFilter && !(work.occupation ?? '').toLowerCase().includes(occupationFilter.toLowerCase())) return false;
@@ -191,6 +208,16 @@ export function TrustGraphScreen() {
                   </View>
                 )) : <ThemedText variant="small">No persisted relationship is attached to this node yet.</ThemedText>}
                 {selected.type === 'INTEGRITY_FINDING' ? <Button variant="secondary" title="Review action in Income Inbox" onPress={() => router.push('/stage2')} /> : null}
+                {scope === 'transaction' && selected.type === 'PAYMENT_CLAIM' ? <>
+                  <Button variant="secondary" title="Request response about this payment" loading={busy} onPress={() => void requestPaymentResponse()} />
+                  {paymentLink?.paymentId === selected.id ? <View style={styles.paymentQr}>
+                    <QRCode value={paymentLink.url} size={180} backgroundColor="#FFFFFF" color="#111827" />
+                    <ThemedText selectable variant="small">{paymentLink.url}</ThemedText>
+                    <Button variant="quiet" title="Share payment acknowledgment link"
+                      onPress={() => void Share.share({ message: `Please review this KANAKKU payment claim: ${paymentLink.url}`, url: paymentLink.url })} />
+                    <ThemedText variant="small">A response is a customer assertion with limited authentication, not proof of payment.</ThemedText>
+                  </View> : null}
+                </> : null}
                 {matchedIdentity ? <>
                   <ThemedText variant="small">If this imported row describes another movement, explain why. The original row and claim will remain in history.</ThemedText>
                   <TextInput accessibilityLabel="Reason this payment match is wrong" placeholder="Why is this match wrong?" value={matchReason}
@@ -198,6 +225,17 @@ export function TrustGraphScreen() {
                   <Button variant="secondary" title="Reject this match" onPress={() => void disputeMatch()}
                     disabled={matchReason.trim().length < 5 || busy} />
                 </> : null}
+              </Card>
+            ) : null}
+            {scope === 'transaction' && graph.activity?.length ? (
+              <Card tone="plain">
+                <ThemedText variant="bodyStrong">Activity timeline</ThemedText>
+                {graph.activity.map((event) => (
+                  <View key={`${event.kind}-${event.record_id}`} style={styles.edge}>
+                    <ThemedText variant="small">{new Date(event.at).toLocaleString()} · {event.kind.replaceAll('_', ' ')}</ThemedText>
+                    <ThemedText variant="small">{event.detail}</ThemedText>
+                  </View>
+                ))}
               </Card>
             ) : null}
             {graph.limitations.map((item) => <ThemedText key={item} variant="small">• {item}</ThemedText>)}
@@ -218,4 +256,5 @@ const useStyles = makeStyles((colors) => ({
   statusChoice: { borderWidth: 1, borderColor: '#98A2B3', borderRadius: 8, padding: spacing.xs },
   workChoice: { gap: spacing.xs, padding: spacing.md, borderWidth: 1, borderColor: colors.line, borderRadius: 14 },
   edge: { gap: 2, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.xs },
+  paymentQr: { alignItems: 'center', gap: spacing.sm, padding: spacing.md, backgroundColor: colors.paper, borderRadius: 12 },
 }));

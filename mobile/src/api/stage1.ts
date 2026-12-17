@@ -298,6 +298,11 @@ export const createConfirmationLink = (token: string, workEventId: string, langu
     method: 'POST', token, json: { language },
   });
 
+export const createPaymentConfirmationLink = (token: string, workEventId: string, paymentId: string, language: 'en' | 'ta' | 'hi') =>
+  request<ConfirmationLink>(`/stage1/work-events/${workEventId}/payments/${paymentId}/confirmation-links`, {
+    method: 'POST', token, json: { language },
+  });
+
 export const getConfirmationStatus = (token: string, workEventId: string) =>
   request<ConfirmationStatus>(`/stage1/work-events/${workEventId}/confirmation-status`, { token });
 

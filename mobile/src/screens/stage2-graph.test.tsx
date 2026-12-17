@@ -1,10 +1,12 @@
 import { render, userEvent, waitFor } from '@testing-library/react-native';
 
+import { createPaymentConfirmationLink } from '@/api/stage1';
 import { getHouseholdTrustGraph, getTrustGraph, getTrustGraphWork, getWorkerTrustGraph } from '@/api/stage2';
 import { useSession } from '@/account/session';
 import { I18nProvider } from '@/i18n';
 
 import { TrustGraphScreen } from './stage2-graph';
+import { nodeCaption } from './trust-graph-canvas';
 
 jest.mock('@/api/stage2', () => ({
   getTrustGraphWork: jest.fn(),
@@ -12,6 +14,7 @@ jest.mock('@/api/stage2', () => ({
   getWorkerTrustGraph: jest.fn(),
   getHouseholdTrustGraph: jest.fn(),
 }));
+jest.mock('@/api/stage1', () => ({ createPaymentConfirmationLink: jest.fn() }));
 jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 64 }));
 
 const workId = 'work-1';
@@ -28,6 +31,7 @@ const graph = {
     { id: 'pay-1', type: 'PAYMENT_CLAIM', label: 'Reported payment · 90000 paise', detail: 'CASH · REPORTED_RECEIVED', status: 'REPORTED_RECEIVED' },
   ],
   edges: [{ from_id: workId, relationship: 'ALLOCATED_PAYMENT', to_id: 'pay-1', status: 'STAGE1_CLAIM', explanation: 'This worker-reported payment is allocated to the work record.' }],
+  activity: [{ at: '2026-12-18T09:00:00Z', kind: 'PAYMENT_REPORTED', record_id: 'pay-1', detail: 'Worker reported 900 INR via CASH' }],
   limitations: ['Worker statements are not independently issuer-verified.'],
 };
 
@@ -38,16 +42,21 @@ beforeEach(() => {
   (getTrustGraph as jest.Mock).mockResolvedValue(graph);
   (getWorkerTrustGraph as jest.Mock).mockResolvedValue({ ...graph, assessment_status: 'WORKER_SCOPE' });
   (getHouseholdTrustGraph as jest.Mock).mockResolvedValue({ ...graph, assessment_status: 'HOUSEHOLD_DECLARATION' });
+  (createPaymentConfirmationLink as jest.Mock).mockResolvedValue({ path: '/c/claim/demo-token', expiresAt: '2026-12-21T09:00:00Z' });
 });
 
 test('loads persisted worker graph and displays the selected node relationships', async () => {
+  expect(nodeCaption(graph.nodes[1])).toBe('Reported ₹900');
   const view = await render(<TrustGraphScreen />, { wrapper: ({ children }) => <I18nProvider>{children}</I18nProvider> });
   await waitFor(() => expect(view.getByText('Saved record map · version 1')).toBeOnTheScreen());
   expect(view.getByText('This worker-reported payment is allocated to the work record.')).toBeOnTheScreen();
+  expect(view.getByText('Worker reported 900 INR via CASH')).toBeOnTheScreen();
   await userEvent.setup().press(view.getByRole('button', { name: 'pending' }));
   expect(view.getByText(/pending ₹600/)).toBeOnTheScreen();
   await userEvent.setup().press(view.getByRole('button', { name: /PAYMENT CLAIM Reported payment/ }));
   await waitFor(() => expect(view.getByText('ID pay-1')).toBeOnTheScreen());
+  await userEvent.setup().press(view.getByRole('button', { name: 'Request response about this payment' }));
+  await waitFor(() => expect(createPaymentConfirmationLink).toHaveBeenCalledWith('worker-token', workId, 'pay-1', 'en'));
   expect(getTrustGraph).toHaveBeenCalledWith('worker-token', workId);
   await userEvent.setup().press(view.getByRole('button', { name: 'Worker' }));
   await waitFor(() => expect(getWorkerTrustGraph).toHaveBeenCalledWith('worker-token'));

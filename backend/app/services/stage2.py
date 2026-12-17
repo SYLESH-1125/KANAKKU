@@ -385,6 +385,23 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
                      "A repeated reference is associated with different amounts. The records were kept as separate payment identities.",
                      [str(conflicting_identity[0]), str(claim_id)], ["A worker-reported reference is not issuer-authenticated."])
         connection.execute("insert into stage2_payment_claim_links(worker_id,payment_claim_id,payment_identity_id) values (%s,%s,%s) on conflict(worker_id,payment_claim_id) do nothing",(worker,claim_id,canonical_id))
+        # A customer reply can arrive before this aggregate is first assessed.
+        # Link it on every pass so out-of-order outbox delivery converges.
+        responses = connection.execute(
+            """select r.id from confirmation_responses r join confirmation_requests q
+                 on q.worker_id=r.worker_id and q.id=r.request_id
+                where q.worker_id=%s and q.target_type='PAYMENT_CLAIM' and q.target_id=%s""",
+            (worker,claim_id),
+        ).fetchall()
+        for (response_id,) in responses:
+            connection.execute(
+                """insert into stage2_relationships(worker_id,id,from_type,from_id,relationship,to_type,to_id,status,provenance)
+                   values (%s,%s,'COUNTERPARTY_RESPONSE',%s,'POSSIBLY_SAME_AS','PAYMENT_IDENTITY',%s,'LIMITED_ASSERTION',%s)
+                   on conflict do nothing""",
+                (worker,uuid4(),response_id,canonical_id,
+                 Jsonb({"auth_level":"SCOPED_ANONYMOUS_LINK","payment_claim_id":str(claim_id),
+                        "not_independent_payment_proof":True})),
+            )
         # Attach exact matching normalized observation if it carries the same source reference.
         if payment["source_observation_id"]:
             normalized_id = _normalize_source(connection, worker, payment["source_observation_id"])
@@ -668,17 +685,34 @@ def _process_response(connection: Connection,event:dict[str,Any])->None:
         (event["worker_id"],UUID(payload["responseId"])),
     )
     if not response: raise ValueError("CUSTOMER_RESPONSE_NOT_FOUND")
+    target_type = payload.get("targetType", "WORK_EVENT")
+    work_id = UUID(payload.get("workEventId", payload["targetId"]))
     connection.execute(
         """insert into stage2_relationships(worker_id,id,from_type,from_id,relationship,to_type,to_id,status,provenance)
-           values (%s,%s,'COUNTERPARTY_RESPONSE',%s,%s,'WORK_EVENT',%s,'CUSTOMER_ASSERTED',%s) on conflict do nothing""",
+           values (%s,%s,'COUNTERPARTY_RESPONSE',%s,%s,%s,%s,'CUSTOMER_ASSERTED',%s) on conflict do nothing""",
         (event["worker_id"],uuid4(),UUID(payload["responseId"]),"CONTRADICTS" if response["response"] in {"DISPUTED","NOT_PAID","NOT_COMPLETED"} else "ASSERTS",
-         UUID(payload["targetId"]),Jsonb({"auth_level":"SCOPED_ANONYMOUS_LINK","claim_version":payload.get("claimVersion"),"not_independent_payment_proof":True,"answers":response["answers"]})),
+         target_type, UUID(payload["targetId"]),Jsonb({"auth_level":"SCOPED_ANONYMOUS_LINK","claim_version":payload.get("claimVersion"),"not_independent_payment_proof":True,"answers":response["answers"]})),
     )
+    if target_type == "PAYMENT_CLAIM":
+        identity = _one(connection,
+            "select payment_identity_id from stage2_payment_claim_links where worker_id=%s and payment_claim_id=%s",
+            (event["worker_id"], UUID(payload["targetId"])))
+        if identity:
+            connection.execute(
+                """insert into stage2_relationships(worker_id,id,from_type,from_id,relationship,to_type,to_id,status,provenance)
+                   values (%s,%s,'COUNTERPARTY_RESPONSE',%s,'POSSIBLY_SAME_AS','PAYMENT_IDENTITY',%s,'LIMITED_ASSERTION',%s)
+                   on conflict do nothing""",
+                (event["worker_id"],uuid4(),UUID(payload["responseId"]),identity["payment_identity_id"],
+                 Jsonb({"auth_level":"SCOPED_ANONYMOUS_LINK","payment_claim_id":payload["targetId"],
+                        "not_independent_payment_proof":True})),
+            )
     if response["response"] in {"DISPUTED","NOT_PAID","NOT_COMPLETED"}:
-        _finding(connection,event["worker_id"],UUID(payload["targetId"]),int(payload.get("claimVersion",1)),"CONTRADICTION","CUSTOMER_DISPUTE",
+        work_version = _one(connection,"select version from work_events where worker_id=%s and id=%s",
+                            (event["worker_id"],work_id))
+        _finding(connection,event["worker_id"],work_id,int(work_version["version"] if work_version else 1),"CONTRADICTION","CUSTOMER_DISPUTE",
                  "A customer response disputes part of the worker's claim. The original claim remains unchanged.",[str(payload["responseId"])],
                  ["A scoped link response is a customer assertion, not issuer-verified payment evidence."])
-        _action(connection,event["worker_id"],"WORK_EVENT",UUID(payload["targetId"]),int(payload.get("claimVersion",1)),"REVIEW_CUSTOMER_DISPUTE","CUSTOMER_DISPUTE",
+        _action(connection,event["worker_id"],"WORK_EVENT",work_id,int(work_version["version"] if work_version else 1),"REVIEW_CUSTOMER_DISPUTE","CUSTOMER_DISPUTE",
                 "A customer disagreed with this record. Review the response and add a correction or supporting context.",
                 ["Review response", "Propose correction", "Add clarification"])
 
@@ -1277,6 +1311,73 @@ def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[
                           "to_id": str(work_id), "status": relation["status"],
                           "explanation": "A customer responded through a scoped link; response authentication is limited."})
 
+    if payment_ids:
+        payment_responses = _all(connection,
+            """select r.id,r.response,q.target_id,l.payment_identity_id
+                 from confirmation_responses r join confirmation_requests q
+                   on q.worker_id=r.worker_id and q.id=r.request_id
+                 left join stage2_payment_claim_links l
+                   on l.worker_id=q.worker_id and l.payment_claim_id=q.target_id
+                where q.worker_id=%s and q.target_type='PAYMENT_CLAIM' and q.target_id=any(%s)""",
+            (worker,payment_ids))
+        for reply in payment_responses:
+            response_id = str(reply["id"])
+            payment_id = str(reply["target_id"])
+            contradicted = reply["response"] in {"DISPUTED","NOT_PAID","NOT_COMPLETED"}
+            add_node(response_id,"CUSTOMER_ASSERTION",f"Customer {reply['response'].lower().replace('_',' ')}",
+                     "Anonymous scoped payment link; this assertion is separate from the worker claim and is not issuer proof.",
+                     "DISPUTED" if contradicted else "LIMITED_ASSERTION")
+            edges.append({"from_id":response_id,"relationship":"CONTRADICTS" if contradicted else "ASSERTS",
+                          "to_id":payment_id,"status":"LIMITED_ASSERTION",
+                          "explanation":"Customer response is scoped to this payment claim, with limited anonymous-link authentication."})
+            if reply["payment_identity_id"]:
+                edges.append({"from_id":response_id,"relationship":"POSSIBLY_SAME_AS",
+                              "to_id":str(reply["payment_identity_id"]),"status":"LIMITED_ASSERTION",
+                              "explanation":"This reply describes the scoped reported movement; it does not independently establish payment occurrence."})
+
+    # A short, worker-scoped activity history from the records already persisted for
+    # this work. These are capture/assessment times, never invented work dates.
+    activity = connection.execute(
+        """select happened_at, kind, record_id, detail from (
+             select w.created_at as happened_at, 'WORK_CAPTURED' as kind, w.id as record_id,
+                    'Worker saved the work claim' as detail
+               from work_events w where w.worker_id=%s and w.id=%s
+             union all
+             select p.created_at, 'PAYMENT_REPORTED', p.id,
+                    'Worker reported ' || (p.amount_paise::numeric / 100)::text || ' INR via ' || p.payment_method
+               from payment_claims p join allocation_claims a
+                 on a.worker_id=p.worker_id and a.payment_claim_id=p.id
+              where a.worker_id=%s and a.work_event_id=%s
+             union all
+             select l.created_at, 'EVIDENCE_ATTACHED', l.id, 'Supporting file attached to this work or payment'
+               from evidence_links l where l.worker_id=%s and
+                ((l.target_type='WORK_EVENT' and l.target_id=%s) or
+                 (l.target_type='PAYMENT_CLAIM' and l.target_id in
+                    (select a.payment_claim_id from allocation_claims a where a.worker_id=%s and a.work_event_id=%s)))
+             union all
+             select r.answered_at, 'CUSTOMER_RESPONDED', r.id, 'Customer response: ' || r.response
+               from confirmation_responses r join confirmation_requests q
+                 on q.worker_id=r.worker_id and q.id=r.request_id
+              where q.worker_id=%s and
+                ((q.target_type='WORK_EVENT' and q.target_id=%s) or
+                 (q.target_type='PAYMENT_CLAIM' and q.target_id in
+                   (select a.payment_claim_id from allocation_claims a where a.worker_id=%s and a.work_event_id=%s)))
+             union all
+             select f.created_at, 'FINDING_CREATED', f.id, f.reason_code
+               from stage2_integrity_findings f
+              where f.worker_id=%s and f.aggregate_type='WORK_EVENT' and f.aggregate_id=%s
+             union all
+             select cr.created_at, 'CLAIM_CORRECTED', cr.id, coalesce(cr.reason,'Claim revision saved')
+               from claim_revisions cr where cr.worker_id=%s and cr.target_type='WORK_EVENT' and cr.target_id=%s
+             union all
+             select a.created_at, 'REASSESSED', a.id, 'Stage 2 assessment version ' || a.aggregate_version::text
+               from stage2_assessments a
+              where a.worker_id=%s and a.aggregate_type='WORK_EVENT' and a.aggregate_id=%s
+           ) events order by happened_at desc, kind, record_id limit 60""",
+        (worker,work_id,worker,work_id,worker,work_id,worker,work_id,
+         worker,work_id,worker,work_id,worker,work_id,worker,work_id,worker,work_id),
+    ).fetchall()
+
     return {
         "schema_version": 1,
         "work_event_id": str(work_id),
@@ -1284,6 +1385,8 @@ def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[
         "assessment_status": snapshot.get("assessment_status"),
         "nodes": list(nodes.values()),
         "edges": edges,
+        "activity": [{"at": row[0].isoformat(), "kind": row[1], "record_id": str(row[2]), "detail": row[3]}
+                     for row in activity],
         "limitations": snapshot.get("limitations", []),
     }
 
@@ -1302,6 +1405,20 @@ def graph_for_worker(connection: Connection, worker: UUID) -> dict[str, Any]:
             nodes[node["id"]] = node
         for edge in graph["edges"]:
             edges[(edge["from_id"], edge["relationship"], edge["to_id"])] = edge
+    # Repeated worker-entered names are useful review context, but never an
+    # automatic counterparty identity merge or proof of independent attestations.
+    names: dict[str, str] = {}
+    for node in nodes.values():
+        if node["type"] != "COUNTERPARTY":
+            continue
+        normalized = " ".join(node["label"].casefold().split())
+        if normalized in names and names[normalized] != node["id"]:
+            edge = {"from_id": names[normalized], "relationship": "POSSIBLY_SAME_AS",
+                    "to_id": node["id"], "status": "IDENTITY_UNRESOLVED",
+                    "explanation": "These worker-entered payer names match. Their identities and the independence of any responses have not been established."}
+            edges[(edge["from_id"], edge["relationship"], edge["to_id"])] = edge
+        else:
+            names[normalized] = node["id"]
     return {"schema_version": 1, "work_event_id": str(worker), "aggregate_version": version,
             "assessment_status": "WORKER_SCOPE", "nodes": list(nodes.values()), "edges": list(edges.values()),
             "limitations": ["Only this worker's assessed Stage 1/2 records are displayed; source matches are not issuer verification."]}

@@ -1,100 +1,64 @@
-# Judge demo guide (current verified build)
+# KANAKKU Stage 1 → Stage 2 demo
 
-This is a truthful walkthrough of the functionality that currently runs. The mobile local voice recorder, QR rendering, and three pre-seeded server demo profiles are not ready yet. Use the manual claim flow below as the reliable live path; do not describe a reported claim as verified income.
+Use synthetic records only. The three seeded workers use normal development OTP sign-in; this is not a production authentication bypass. Run the backend and Expo as described in [RUN.md](../RUN.md). The project Python needs `.venv\Lib\site-packages` **before** `.tools\site-packages` on `PYTHONPATH`.
 
-## Before the presentation
+## Prepare a repeatable rehearsal
 
-1. In the private local development backend `.env`, set `KANAKKU_DEMO_MODE=true`; keep `KANAKKU_DATABASE_URL` blank so the seeder only targets its private development database.
-2. From `backend`, seed once with the workspace Python:
+The existing `backend/.env` and its PostgreSQL files should stay untouched. To rehearse with an isolated local database, open a new PowerShell terminal and run from `backend`:
 
-   ```powershell
-   $env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path
-   $env:KANAKKU_DEMO_MODE = 'true'
-   ..\.tools\python313\python.exe -m scripts.seed_stage1_demo
-   ```
+```powershell
+$root = (Resolve-Path ..).Path
+$env:PYTHONPATH = (Resolve-Path '.venv\Lib\site-packages').Path + ';' + (Resolve-Path '.tools\site-packages').Path
+$env:HF_HOME = Join-Path $root '.tools\huggingface'
+$env:KANAKKU_DATABASE_URL = ''
+$env:KANAKKU_LOCAL_DATABASE_DIR = Join-Path (Get-Location) 'var\demo-rehearsal-postgres'
+$env:KANAKKU_FILES_DIR = Join-Path (Get-Location) 'var\demo-rehearsal-files'
+$env:KANAKKU_DEMO_MODE = 'true'
+$env:KANAKKU_ENABLE_WHATSAPP = 'false'
+& "$root\.tools\python313\python.exe" -m app.db.migrate
+& "$root\.tools\python313\python.exe" -m scripts.seed_stage1_demo
+& "$root\.tools\python313\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8002
+```
 
-   To reseed, use `-m scripts.seed_stage1_demo --reset`. Reset deletes only `workers.demo_synthetic = true` accounts and their associated demo data.
-3. Start PostgreSQL/backend using the repository's development instructions. Keep the API reachable by the phone; the app must use the laptop's LAN address, not `127.0.0.1`, when running on another device.
-4. Start Expo and open the app on the phone or web client.
-5. Sign in with a synthetic number below. Normal development OTP verification remains enabled; this is not a login bypass.
-6. Verify the API health endpoint and make sure the demo database is available.
+Use the same terminal environment for seed and server. The rehearsal backend uses port 8002 and does not alter the existing port 8000 process, webhook ingress, Cloudflare tunnel or database. In a separate `mobile` terminal, set `$env:EXPO_PUBLIC_API_PORT='8002'` before `npx expo start`. Use port 8000 and the existing backend for the ordinary demo. Re-running the seed is idempotent; it does not duplicate the baseline. To start the *same rehearsal* again, keep the rehearsal paths. `--reset` deletes only tagged synthetic accounts and their attachments and should be used only in this isolated rehearsal database.
 
-| Worker | Development sign-in number | Seeded record set |
-|---|---|---|
-| Meena | `+919000000001` | Tailoring and tuition; four work events; split partial payment; expense, personal transfer, related cash deposit, watermarked sample evidence, unanswered acknowledgment |
-| Arun | `+919000000002` | Platform settlement context, independent delivery split payment, fuel and maintenance expenses, merchant collection, unknown and duplicate-described credits |
-| Ramesh | `+919000000003` | Quantity-based cooperative supply and direct sale, partial reported settlement, feed expense |
+Generate the portable watermarked upload files if absent:
 
-## Presenter script (about 5 minutes)
+```powershell
+& "$root\.tools\python313\python.exe" -m scripts.create_demo_assets
+```
 
-### 1. Introduce the problem (30 seconds)
+The files are in `demo_assets/`: `lakshmi-upi-400.png` matches a synthetic ₹400 payment and its reference; `kavitha-mismatch-2100.png` conflicts with a synthetic ₹2,150 claim; `bank-observation.csv` contains one ₹400 observation and one distinct own-account deposit. Transfer an image to the phone before using the phone picker. These files are fictional and must not be presented as real financial documents.
 
-“Meena earns from tailoring and tuition. Her work can be real and regular, but cash, UPI, and unpaid balances do not arrive as a salary slip. KANAKKU records what happened with its source and context so the worker can review it and later evidence can be assessed.”
+## Sign in and navigate
 
-### 2. Show occupation-aware capture (45 seconds)
+| Worker | Development phone | Show |
+| --- | --- | --- |
+| Meena | `+919000000001` | Tailoring and tuition; ₹5,250 work, ₹4,650 reported receipts, ₹600 pending, OCR match and contradiction, household fixture |
+| Arun | `+919000000002` | ₹5,000 gross work, ₹300 platform deduction, ₹4,700 reported receipts, ₹850 expenses |
+| Ramesh | `+919000000003` | 50 litres × ₹40 cooperative work, ₹1,200 received, ₹800 pending; ₹500 direct sale |
 
-1. Sign in as Meena and open **Add** → **Stage 1 work and payment**.
-2. Show her Tailoring and Home tuition streams and the predefined tailoring services.
-3. Scroll to **Pending payments** and open the seeded Lakshmi claim. It reports ₹900 received and ₹600 outstanding.
+Development OTP is displayed in the app when the private local database is in use. Sign out before changing worker. Server authorization keeps their records separate.
 
-### 3. Record a split payment and pending balance (60 seconds)
+- **Capture and later settlement:** open **Stage 1 work and payment**. Select an income stream and service, review split payment rows, then save. Open **Pending payments** → **Record later payment** for Lakshmi. A live settlement changes the baseline, so perform it in the isolated rehearsal database or use a distinct fictional work record for repeated presentations.
+- **History and TrustGraph:** after Stage 1 save, tap **View TrustGraph**. The **Income Inbox** has **View my TrustGraph** and **Inspect affected transaction**. Transaction view has search, occupation, date and pending/settled filters; switch to Worker or Household at the top. Select a node for its source, relationship explanations and limitations. Refresh after a correction or new evidence. The transaction view includes a persisted activity timeline.
+- **Matching evidence:** the seed already attaches a matching ₹400 receipt and imports its bank row for Lakshmi. Open her transaction graph to inspect the worker claim, OCR and bank observation as distinct sources linked to one reported movement. Select the ₹400 payment node and tap **Request response about this payment** to create a payment-scoped QR. A customer's reply appears as a fourth, limited assertion linked to the payment identity; it adds no receipt and is not issuer proof. `lakshmi-upi-400.png` and `bank-observation.csv` are portable copies for explaining or rehearsing new captures. Reimporting the same source must not be presented as another receipt.
+- **Contradiction and response:** the seed already attaches a conflicting ₹2,100 receipt to Kavitha's ₹2,150 payment. Open its Inbox action, inspect the affected transaction, then use **Attach supporting receipt** or record a written review response. `kavitha-mismatch-2100.png` is the portable image for a separate rehearsal claim. Keeping the declaration does not erase a material contradiction. Refresh the graph to show the new response and reassessment; a proper claim correction requires the separate revision flow.
+- **Customer QR:** Stage 1 **Request customer acknowledgment** covers a saved work record. TrustGraph **Request response about this payment** covers one selected payment claim. Scan either QR from another phone on the same reachable network. For Expo web, open the app through the laptop's LAN address or set `EXPO_PUBLIC_API_URL` to the laptop's LAN-reachable backend origin before generating the QR; a `localhost` QR cannot be opened by another phone. The customer page permits confirmation or dispute and stores the answer separately. The anonymous scoped link does not verify payment authenticity. Generate a new link if the previous one was used or expired.
+- **Household:** in Meena's TrustGraph choose **Household**. The synthetic assessment states ₹240,000 annual declared income, excludes ₹60,000 internal remittance, shows 40% debt repayment ratio and −₹2,000 residual monthly cash. It does not extrapolate a week of receipts to verified annual earnings.
+- **Recurring tuition and repeated confirmations:** two genuine tuition-period claims of equal value remain separate payments. A PostgreSQL regression case confirms that two scoped customer replies from the same worker-entered payer name stay limited assertions. The Worker graph displays an amber *possible same payer* relationship; it neither merges the payers nor calls the pattern fraud.
+- **WhatsApp:** sign in to the synthetic worker, open **WhatsApp**, request a link code and send it from the configured test recipient to the test sender. Check that the app says linked. Send a synthetic work statement, review the bot's draft, and explicitly confirm. This live linked journey still needs the team's device acceptance; a generic inbound `Hi` reply alone does not prove it.
 
-1. Enter a new fictional Nila alteration: agreed work value **₹1,000**, cash **₹400**, UPI **₹200**.
-2. Leave the exact work date unset if it is unknown. Leave work completion unknown unless Meena said it was complete.
-3. Show the preview: **₹600 reported received; ₹400 outstanding**.
-4. Explain that the app persists one work event, two payment claims, payment allocations, the source observation, and a Stage 2 outbox event.
-5. Save the record. Show the event ID and **AWAITING_ASSESSMENT** state. Say explicitly that KANAKKU has recorded Meena's claim; it has not independently verified income.
+The web and API graph views are worker scoped. The assessed payment identity describes one *reported* movement and does not make a lender decision or certify income.
 
-### 4. Attach optional evidence (30 seconds)
+## Five-minute presentation order
 
-1. On the saved Nila capture, choose **Attach evidence** and select a synthetic receipt or screenshot.
-2. Point out the attachment status and evidence event ID.
-3. Explain that attaching a file does not create another payment and does not establish authenticity.
+1. Meena's two income streams, baseline receipts and ₹600 pending (40 seconds).
+2. Capture a distinct Nila alteration for ₹1,000 with ₹400 cash and ₹200 UPI. Review ₹400 pending, then save (70 seconds).
+3. Open the saved transaction TrustGraph. Inspect claim → payment identity → source links, limitations and timeline (55 seconds).
+4. Show matching synthetic receipt and CSV observation; explain why they add no second receipt (40 seconds).
+5. Open Kavitha's contradiction in Inbox, respond and refresh to show reassessment (50 seconds).
+6. Show customer QR and Meena's household graph (45 seconds).
+7. Switch to Arun's gross/deduction/net structure and Ramesh's quantity/rate and pending settlement (40 seconds).
 
-### 5. Request customer acknowledgment (45 seconds)
-
-1. In Pending payments, choose **Request customer acknowledgment** on Lakshmi. The app creates a scoped, expiring link and opens the phone's share sheet.
-2. Open the link in a browser. It shows only the relevant work summary and offers Confirm, Dispute, Not paid, and Work incomplete.
-3. Submit a synthetic response. Show the confirmation page's response status.
-4. Explain that the response is stored separately from Meena's original statement and creates a `counterparty.responded` event.
-
-The seeded Lakshmi acknowledgment is unanswered. The current build shares a link. After submitting a response, return to Meena's Stage 1 screen and refresh the acknowledgment status. QR rendering has not been integrated yet; do not present a QR as a live feature.
-
-### 6. Record the later ₹600 settlement (45 seconds)
-
-1. Return to the Stage 1 screen and open **Pending payments**.
-2. On Lakshmi's work, choose **Record later payment**.
-3. Enter ₹600 and choose Cash or UPI, then save.
-4. Point out that this payment belongs to the original work event. The obligation is now settled according to the reported claims, so it leaves the known receivables list.
-
-### 7. Explain the architecture boundary (30 seconds)
-
-“All saved claims are traceable and enter a durable outbox for Stage 2. The current handoff waits for assessment; it does not fabricate a trust score or tell a lender the claim is verified. Manual entry is the reliable fallback while the optional local AI dependencies are being installed.”
-
-### Optional: show an expense and transfer (30 seconds)
-
-1. Return to Stage 1 and choose **Record an expense or money movement**.
-2. Record a synthetic materials or fuel expense and show it has its own record and handoff event.
-3. Switch to **Money movement**, select **Cash deposit**, and record a synthetic amount.
-4. Explain that this deposit is stored as a movement, not counted as another customer payment.
-
-### Switch occupations (45 seconds)
-
-Sign out and sign in as Arun, then Ramesh, using their synthetic numbers above. Arun's platform line stores gross, incentives, deductions, and net settlement context in its source observation; the cash/UPI independent delivery and expenses remain separate. Ramesh's quantity and unit stay attached to the cooperative claim. The cooperative identity and record are fictional demo content, not a real partner integration.
-
-## If anything fails
-
-- If a provider or network call fails, preserve the original text and use manual entry.
-- If customer acknowledgment is unavailable, the worker's claim remains saved.
-- If the customer link is opened twice, the second submission should return an expired/used response.
-- Do not use old local-only sample records as proof of server persistence. Only records created in the Stage 1 flow are sent to the Stage 1 API.
-- Keep the existing `:8000` service untouched if using a separate local test server.
-
-## Current demo limitations
-
-- No actual audio recording UI until `expo-audio` is installed and connected.
-- No local speech model or Qwen runtime until package/model installation is completed and evaluated.
-- Customer acknowledgment link works; QR generation does not yet.
-- Stage 1 screen includes the local sync queue and server receivables, but the complete action inbox remains unfinished. The backend CSV endpoint accepts and preserves source rows for review, but there is no mobile import/review flow yet.
-- Three persistent synthetic profiles are seeded. Treat the included receipt and statement files as synthetic fixtures.
-- OCR/evidence storage is implemented, but the flow that decides whether a new image describes an existing claim still needs UI and validation.
+Use manual entry if AI is unavailable. Do not claim physical phone voice, second-device QR or linked WhatsApp completion until the team actually observes each flow.

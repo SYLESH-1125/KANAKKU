@@ -23,6 +23,18 @@ const tone = (relationship: string) => {
   return '#667085';
 };
 
+export function nodeCaption(node: TrustGraphNode): string {
+  if (node.type === 'PAYMENT_CLAIM') {
+    const paise = node.label.match(/(\d+) paise/);
+    if (paise) return `Reported ₹${(Number(paise[1]) / 100).toLocaleString('en-IN')}`;
+  }
+  if (node.type === 'EVIDENCE_OBSERVATION' && node.detail) {
+    const paise = node.detail.match(/OCR amount: (\d+) paise/);
+    if (paise) return `OCR ₹${(Number(paise[1]) / 100).toLocaleString('en-IN')}`;
+  }
+  return node.label.length > 20 ? `${node.label.slice(0, 18)}…` : node.label;
+}
+
 function layout(graph: TrustGraph) {
   const slots = new Map<number, number>();
   const positions = new Map<string, { x: number; y: number }>();
@@ -73,7 +85,7 @@ export function TrustGraphCanvas({ graph, selected, onSelect }: {
                     <Rect x={point.x - 64} y={point.y - 48} width={128} height={96} rx={node.type === 'PAYMENT_CLAIM' ? 28 : 12}
                       fill={fill} stroke={chosen ? '#175CD3' : '#98A2B3'} strokeWidth={chosen ? 3 : 1} />}
                 <SvgText x={point.x} y={point.y - 9} fontSize={10} textAnchor="middle" fill="#344054">{node.type.replaceAll('_', ' ').slice(0, 19)}</SvgText>
-                <SvgText x={point.x} y={point.y + 10} fontSize={11} fontWeight="bold" textAnchor="middle" fill="#101828">{node.label.slice(0, 19)}</SvgText>
+                <SvgText x={point.x} y={point.y + 10} fontSize={11} fontWeight="bold" textAnchor="middle" fill="#101828">{nodeCaption(node)}</SvgText>
                 <SvgText x={point.x} y={point.y + 27} fontSize={9} textAnchor="middle" fill="#475467">{(node.status ?? '').replaceAll('_', ' ').slice(0, 22)}</SvgText>
               </G>;
             })}
