@@ -235,11 +235,11 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
         claim_link=connection.execute("select payment_identity_id from stage2_payment_claim_links where worker_id=%s and payment_claim_id=%s",(worker,claim_id)).fetchone()
         identity = connection.execute(
             "select id,amount_paise from stage2_payment_identities where worker_id=%s and reference_namespace=%s and reference_value=%s and amount_paise=%s order by created_at limit 1",
-            (worker, "WORKER_REPORTED_REFERENCE", payment["reference"], payment["amount_paise"]),
+            (worker, "WORKER_REPORTED", payment["reference"], payment["amount_paise"]),
         ).fetchone() if payment["reference"] else None
         conflicting_identity=connection.execute(
             "select id,amount_paise from stage2_payment_identities where worker_id=%s and reference_namespace=%s and reference_value=%s order by created_at limit 1",
-            (worker,"WORKER_REPORTED_REFERENCE",payment["reference"]),
+            (worker,"WORKER_REPORTED",payment["reference"]),
         ).fetchone() if payment["reference"] else None
         ref_conflict=bool(not identity and conflicting_identity and conflicting_identity[1]!=payment["amount_paise"])
         if claim_link:
@@ -381,7 +381,9 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
             "incentives_paise":work["platform_incentives_paise"],"gross_earnings_paise":work["platform_gross_earnings_paise"],
             "deductions_paise":work["platform_deductions_paise"],"net_settlement_paise":work["platform_net_settlement_paise"],
             "counted_receipt_basis":"NET_SETTLEMENT_ONLY"} if work["platform_gross_earnings_paise"] is not None else None),
-        "reported_received_paise": total_payments, "outstanding_paise": max(work_value-total_payments,0) if work_value is not None else None,
+        "reported_received_paise": total_payments,
+        "net_work_value_paise": max(work_value - int(work["platform_deductions_paise"] or 0), 0) if work_value is not None else None,
+        "outstanding_paise": max(work_value-int(work["platform_deductions_paise"] or 0)-total_payments,0) if work_value is not None else None,
         "expenses_paise": None, "income_stream_expenses": [{"expense_claim_id":str(e["id"]),"amount_paise":e["amount_paise"],
             "category":e["category"],"description":e["description"],"paid_at":_json(e["paid_at"]),"version":e["version"]} for e in expenses],
         "expense_period_total_paise": None, "expense_period_note": "Expenses are exposed as separate claims; no assessment period was selected, so no misleading total is computed.",
@@ -761,6 +763,148 @@ def list_graph_work(connection: Connection, worker: UUID) -> list[dict[str, Any]
             "aggregate_version": snapshot.get("aggregate_version"),
         })
     return result
+
+
+def financial_profile_snapshot(connection: Connection, worker: UUID) -> dict[str, Any]:
+    """Worker-only Stage 3/4 bridge, aggregated from latest persisted work assessments."""
+    rows = connection.execute(
+        """select distinct on (a.aggregate_id) a.aggregate_id,a.snapshot,a.aggregate_version,a.rubric_version,a.created_at
+           from stage2_assessments a
+           join work_events w on w.worker_id=a.worker_id and w.id=a.aggregate_id
+           where a.worker_id=%s and a.aggregate_type='WORK_EVENT'
+           order by a.aggregate_id,a.aggregate_version desc,a.created_at desc""",
+        (worker,),
+    ).fetchall()
+    work_value = 0
+    work_value_unknown = 0
+    received = 0
+    pending = 0
+    pending_unknown = 0
+    limited = 0
+    declared = 0
+    platform_gross = 0
+    platform_deductions = 0
+    platform_net = 0
+    findings: list[dict[str, Any]] = []
+    work_records: list[dict[str, Any]] = []
+    for aggregate_id, snapshot, version, rubric_version, assessed_at in rows:
+        value = snapshot.get("work_value_paise")
+        if value is None:
+            work_value_unknown += 1
+        else:
+            work_value += int(value)
+        received += int(snapshot.get("reported_received_paise") or 0)
+        balance = snapshot.get("outstanding_paise")
+        if balance is None:
+            pending_unknown += 1
+        else:
+            pending += int(balance)
+        coverage = snapshot.get("evidence_coverage") or {}
+        limited += int(coverage.get("limited_support_paise") or 0)
+        declared += int(coverage.get("declared_only_paise") or 0)
+        platform = snapshot.get("platform_settlement") or {}
+        platform_gross += int(platform.get("gross_earnings_paise") or 0)
+        platform_deductions += int(platform.get("deductions_paise") or 0)
+        platform_net += int(platform.get("net_settlement_paise") or 0)
+        for finding in snapshot.get("findings", []):
+            findings.append({"work_event_id": str(aggregate_id), **finding})
+        work_records.append({
+            "work_event_id": str(aggregate_id),
+            "aggregate_version": version,
+            "assessment_version": rubric_version,
+            "occupation": snapshot.get("occupation"),
+            "work_date": _json(snapshot.get("work_date")),
+            "work_value_paise": value,
+            "platform_settlement": platform or None,
+            "reported_received_paise": snapshot.get("reported_received_paise"),
+            "outstanding_paise": balance,
+            "assessment_status": snapshot.get("assessment_status"),
+            "snapshot_id": snapshot.get("snapshot_id"),
+            "assessed_at": _json(assessed_at),
+        })
+    (expenses,) = connection.execute(
+        "select coalesce(sum(amount_paise),0) from expense_claims where worker_id=%s", (worker,)
+    ).fetchone()
+    (unique_claim_total, unique_claim_count) = connection.execute(
+        """select coalesce(sum(amount_paise),0),count(*) from payment_claims
+           where worker_id=%s and reported_status='REPORTED_RECEIVED'
+             and financial_class in ('WORK_INCOME','OTHER_INCOME','REIMBURSEMENT')""",
+        (worker,),
+    ).fetchone()
+    (established_total, established_count, candidate_count) = connection.execute(
+        """select coalesce(sum(amount_paise) filter(where status='ESTABLISHED'),0),
+                  count(*) filter(where status='ESTABLISHED'),count(*) filter(where status<>'ESTABLISHED')
+           from stage2_payment_identities where worker_id=%s""",
+        (worker,),
+    ).fetchone()
+    source_relationships = connection.execute(
+        """select relationship,status,count(*) from stage2_relationships where worker_id=%s
+           group by relationship,status order by relationship,status""",
+        (worker,),
+    ).fetchall()
+    household_row = connection.execute(
+        """select id,profile_version,consent_status,assessment_period_start,assessment_period_end,attributes
+           from household_profiles where worker_id=%s and consent_status <> 'REVOKED'
+           order by profile_version desc,declared_at desc limit 1""",
+        (worker,),
+    ).fetchone()
+    household = None
+    if household_row:
+        policy = (household_row[5] or {}).get("policy_result", {})
+        household = {
+            "household_id": str(household_row[0]),
+            "profile_version": household_row[1],
+            "consent_status": household_row[2],
+            "assessment_period_start": _json(household_row[3]),
+            "assessment_period_end": _json(household_row[4]),
+            "annual_income_status": policy.get("annual_household_income_status"),
+            "annual_income_paise": policy.get("annual_income_paise"),
+            "monthly_income_denominator_paise": policy.get("monthly_income_denominator_paise"),
+            "monthly_existing_repayment_paise": policy.get("monthly_existing_repayment_paise"),
+            "monthly_proposed_repayment_paise": policy.get("monthly_proposed_repayment_paise"),
+            "repayment_policy_result": policy.get("repayment_policy_result"),
+            "decision": policy.get("decision"),
+            "source": "WORKER_DECLARED_POLICY_INPUTS",
+        }
+    return {
+        "schema_version": 2,
+        "worker_id": str(worker),
+        "access_scope": "WORKER_SELF_ONLY",
+        "reporting_period": None,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "work_event_count": len(work_records),
+        "work_value_paise": work_value if work_records and work_value_unknown == 0 else None,
+        "work_value_known_paise": work_value,
+        "work_value_unknown_count": work_value_unknown,
+        "reported_received_paise": received,
+        "unique_received_claims_paise": int(unique_claim_total),
+        "unique_received_claim_count": int(unique_claim_count),
+        "established_canonical_receipts_paise": int(established_total),
+        "established_canonical_payment_count": int(established_count),
+        "unresolved_payment_identity_count": int(candidate_count),
+        "source_relationship_summary": [
+            {"relationship": relation, "status": status, "count": count}
+            for relation, status, count in source_relationships
+        ],
+        "platform_gross_earnings_paise": platform_gross,
+        "platform_deductions_paise": platform_deductions,
+        "platform_net_settlement_paise": platform_net,
+        "outstanding_paise": pending if pending_unknown == 0 else None,
+        "outstanding_known_paise": pending,
+        "outstanding_unknown_count": pending_unknown,
+        "limited_support_paise": limited,
+        "declared_only_paise": declared,
+        "expenses_all_time_paise": int(expenses),
+        "household_assessment": household,
+        "findings": findings,
+        "work_records": work_records,
+        "limitations": [
+            "This is a worker-authorized Stage 2 summary, not a lender decision or certified income.",
+            "Reported payments are counted from allocated claims; evidence observations do not add receipts.",
+            "Payment identities remain claim-scoped unless adequate source references establish a relationship.",
+            "Expenses are all-time totals; no reporting period was selected.",
+        ],
+    }
 
 
 def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[str, Any] | None:

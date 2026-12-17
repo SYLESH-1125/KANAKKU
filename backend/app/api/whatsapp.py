@@ -123,8 +123,9 @@ def _handle(app: FastAPI, message: dict) -> None:
                     settings.files_dir,
                     message,
                     datetime.now(INDIA).date(),
+                    settings,
                 )
             finally:
                 connection.autocommit = False
-    except Exception as error:  # noqa: BLE001 - one bad message must not stop the others.
-        log.error("WhatsApp message not handled: %s", type(error).__name__)
+    except Exception:
+        log.exception("WhatsApp message not handled")

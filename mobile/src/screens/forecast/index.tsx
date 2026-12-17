@@ -5,6 +5,7 @@ import { Card } from '@/components/card';
 import { FlowBars } from '@/components/flow-bars';
 import { Mark } from '@/components/icon';
 import { InsightCard } from '@/components/insight-card';
+import { ReconciledSummary } from '@/components/reconciled-summary';
 import { Money } from '@/components/money';
 import { StackScreen } from '@/components/screen';
 import { Segments } from '@/components/segments';
@@ -25,6 +26,7 @@ export function ForecastScreen() {
   const { value } = useLoaded(loadFacts);
   return (
     <StackScreen>
+      <ReconciledSummary />
       {value ? <ForecastView {...value} /> : null}
     </StackScreen>
   );

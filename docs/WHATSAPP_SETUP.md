@@ -1,20 +1,23 @@
 # WhatsApp Cloud API setup and test status
 
-Updated: 2026-12-17.
+Updated: 2026-12-18.
 
 ## Current status
 
 | Capability | State | Evidence / boundary |
 |---|---|---|
-| Credentials and provider configuration | LOCAL_VERIFIED | Backend settings load the enabled provider and required credential fields. Secret values are never printed in the readiness output. |
+| Credentials and provider configuration | LIVE_VERIFIED | After token rotation, the secret-safe Meta readiness check returned `WhatsApp settings accepted by Meta.` Secret values were not printed. |
 | Meta phone-number lookup | LIVE_VERIFIED | The configured phone-number ID was accepted by Graph API v25.0. |
-| Outbound API test | LIVE_VERIFIED | Meta accepted one `hello_world` template test message to the configured test recipient. This confirms API submission, not delivery or a reply. |
+| Outbound API test | LIVE_VERIFIED | After token rotation, the smoke test submitted Meta's standard `hello_world` template to the configured test recipient; Meta accepted it. Delivery is not independently confirmed. |
 | Webhook signature and verification logic | LIVE_VERIFIED | Meta's callback challenge succeeded and a real signed inbound `Hi` reached the handler. |
 | Restricted local webhook ingress | LOCAL_VERIFIED | `backend/app/whatsapp_ingress.py` accepts only the exact webhook GET/POST route, checks challenge/signature, caps payloads and forwards to the loopback API. |
-| Cloudflare Quick Tunnel | IMPLEMENTED_UNVERIFIED | Project-local Cloudflare-signed `cloudflared` installed at `.tools/cloudflared.exe`. The temporary public URL is produced at startup. |
-| Public inbound webhook and bot reply | LIVE_VERIFIED | Meta callback verification succeeded; the user sent `Hi` and confirmed a generic unlinked bot reply. |
-| Canonical Stage 1 writes through WhatsApp | NOT_IMPLEMENTED | The existing linked text flow saves the legacy transaction/sync model. Do not link an account or confirm a financial save through WhatsApp until this adapter uses the canonical Stage 1 service. |
-| WhatsApp audio notes | NOT_IMPLEMENTED | The webhook does not route audio notes through the shared Whisper capture flow. |
+| Cloudflare Quick Tunnel | LIVE_VERIFIED | API and restricted ingress were restarted to load `.env`; the existing `cloudflared` process was preserved. Local ingress and public callback challenges returned HTTP 200. |
+| Public inbound webhook and bot reply | LIVE_VERIFIED (fresh reply pending) | A previous real `Hi` received the generic unlinked bot reply. The user is sending a fresh `Hi` after token reload; no linked financial interaction has been live-tested. |
+| Canonical Stage 1 writes through WhatsApp | LOCAL_VERIFIED | Worker-confirmed work receipts, expenses and non-income movements use the Stage 1 services and transactional outbox. Existing phone sync records are projections only. Automated PostgreSQL tests verify persistence and Stage 2 consumption; a real linked Meta financial entry has not been performed. |
+| WhatsApp audio notes | IMPLEMENTED_UNVERIFIED | Audio media is bounded by the existing Meta client and passed to local Faster Whisper, then the editable transcript enters the same worker-review flow. Tests stub the transcription adapter; real WhatsApp audio and physical-device language accuracy remain unverified. |
+| Balance and receipt queries | LOCAL_VERIFIED | `pending`, `receipts`, `inbox` and `help` queries use only the linked worker's canonical records. |
+| Existing receivable settlement | LOCAL_VERIFIED | A matching customer's open obligation prompts the worker to choose the original work or a new job. A chosen settlement creates a payment allocation on the existing work event. |
+| Financial safety | LOCAL_VERIFIED | Local regression tests prove business expenses and family transfers are not payment claims, future/unpaid statements are refused as receipts, and a stale unpaid draft is dropped. |
 
 The local ignored `backend/.env` contains the configured secrets and non-secret Meta IDs. It is not tracked. Never print or share secret values. The provider is enabled in that local file; disabling it and restarting the backend turns the provider off. On 2026-12-18, the local webhook verify token was rotated after access-log exposure. Its latest value is not shown here; the already-verified Meta subscription continues to accept signed POST events, but a future GET re-verification requires the latest token.
 
@@ -96,10 +99,10 @@ In Meta Developers for the configured app:
    Remove-Variable value, line
    ```
 3. Verify and save the callback, then subscribe the WhatsApp `messages` field and confirm the app is subscribed to the WABA.
-4. From the configured test recipient (`+91 6382130143`), send only `Hi` to the configured test sender (`+1 555 634 8309`). Keep that WhatsApp sender unlinked to a KANAKKU worker. The expected result is a generic unlinked/help response and no financial record.
+4. From the configured test recipient (`+91 6382130143`), send only `Hi` to the configured test sender (`+1 555 634 8309`). Keep that WhatsApp sender unlinked to a KANAKKU worker. The expected result is a generic unlinked/help response and no financial record. This exact generic reply was previously confirmed by the user.
 5. Check the backend terminal for the webhook request. The route rejects unsigned POST payloads and invalid GET verification tokens.
 
-Do not send a financial statement, link a worker, or press a WhatsApp “Save” action in this test: the current adapter still writes the legacy transaction model rather than Stage 1 work/payment claims. The real outbound API test has already been submitted successfully; do not repeat it unless you need another test message.
+The generic unlinked-number check above does not exercise worker capture. Local database tests cover linking, canonical financial writes and worker review. Do not perform a live linked financial save unless you are using synthetic test data and the dedicated test worker. The real outbound API test has already been submitted successfully; do not repeat it unless needed.
 
 To verify ingress isolation, request the tunnel root URL or `/api/v1/health`; both should return 404. Meta's callback verification is the actual GET challenge test.
 
@@ -126,8 +129,15 @@ Credentials remain backend-only. The test recipient must be an allowed recipient
 
 ## Limitations
 
-- Inbound callback verification and a test `Hi` with the generic bot response have been verified. A local database health check passed; the received event identifiers are persisted for deduplication.
+- Inbound callback verification and public HTTPS challenge passed after environment reload. The user previously confirmed a real generic unlinked `Hi` reply; fresh post-restart reply confirmation is pending. Inbound message IDs are persisted for deduplication.
 - Some replies were refused by Meta with error `131030`; the test recipient may not have been on the sender's allowed recipient list for all attempts.
 - Outbound acceptance verifies Graph API submission only; delivery status needs a status webhook or recipient confirmation.
-- The WhatsApp linked capture path currently saves the legacy transaction/sync model. It is not a canonical Stage 1 financial capture path.
-- Audio notes and a durable message queue are not implemented. A crash after the webhook returns HTTP 200 could lose the message; keep this integration on test traffic only.
+- A live linked Meta financial capture and live WhatsApp audio-note transcription have not been verified. Local PostgreSQL tests cover secure account linking, canonical work/expense/movement writes, existing-receivable settlement and Stage 2 handoff. Use a synthetic worker and explicit one-time link for any live capture test.
+- Webhook handlers acknowledge Meta before the background handler finishes. There is no durable inbound-message processing queue; a process crash after HTTP 200 can lose processing. Keep the provider on test traffic until durable inbound processing is added.
+- A WhatsApp message accepts one financial amount per reviewed draft. Multi-payment split claims should be entered through the mobile capture form; the bot safely asks about an existing customer balance before creating a new job.
+- Text/voice support does not prove source authenticity. Message statements remain worker claims; screenshots/customer replies are separate observations and require Stage 2 assessment.
+- Focused tests: `pytest tests/api/test_whatsapp.py tests/api/test_stage2_reconciliation.py -q` — **33 passed**; the full backend suite had **253 passed before the additional repair test**. WhatsApp transcription tests stub ASR rather than downloading a real Meta voice note.
+
+## Safe outbound smoke test
+
+From `backend/`, run `python -m app.services.whatsapp_smoke_test`. It sends only Meta's standard `hello_world` template to `KANAKKU_WHATSAPP_TEST_RECIPIENT`, never prints credentials and reports API acceptance separately from delivery.
