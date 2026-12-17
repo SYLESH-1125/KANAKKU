@@ -26,7 +26,7 @@ flowchart LR
 
 ## Local and cloud adapters
 
-- Ollama adapter: loopback-only endpoint, schema-constrained JSON, temperature 0, 4096-token context and bounded output/timeout. Current primary is `gemma4:e4b`; `qwen3.5:4b` is the configured provider-failure fallback. The user verified both tags and supplied a 12-case local benchmark; this workspace has not rerun model inference.
+- Ollama adapter: loopback-only endpoint, schema-constrained JSON, temperature 0, 4096-token context and bounded output/timeout. Current primary is `gemma4:e4b`; `qwen3.5:4b` is the configured provider-failure fallback. User supplied a 12-case local benchmark; this workspace also ran one synthetic Gemma smoke extraction, recorded in `VOICE_EVALUATION.md`.
 - Groq adapter: optional, disabled by default, credentials optional until enabled. External calls require cloud permission for real data; demo inputs may be explicitly allowed. Provider errors never create a financial write.
 - Gemini: disabled; no required dependency.
 - No agent framework. The API/service controls branching and validation.
@@ -39,4 +39,4 @@ Candidate fields distinguish explicit/extracted/defaulted/derived values. Missin
 
 ## Evaluation status
 
-`backend/scripts/evaluate_financial_interpretation.py` generates 100 synthetic utterances (80 development, 20 held out by complete intent family). Rules-only mode was executed locally; results are recorded in `VOICE_EVALUATION.md`. The model mode is opt-in and is not run by the ordinary tests. The corpus is a regression benchmark, not a representative production population. See `VOICE_EVALUATION.md` for the exact user-provided local model results and limitations.
+`backend/scripts/evaluate_financial_interpretation.py` generates 100 synthetic utterances (80 development, 20 held out by complete intent family). Rules-only mode was executed locally; results are recorded in `VOICE_EVALUATION.md`. Model mode is opt-in and is not run by ordinary tests. One local Gemma smoke was run, but the full model corpus was not rerun. The corpus is a regression benchmark, not a representative production population. See `VOICE_EVALUATION.md` for model results and limitations.

@@ -271,7 +271,15 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
     for amount in amounts:
         before = folded[max(0, amount.start - 36) : amount.start]
         after = folded[amount.end : min(len(folded), amount.end + 24)]
-        if re.match(r"\s*(?:remains?|remaining|owed)\b", after):
+        deferred_after = bool(re.match(
+            r"\s*(?:(?:is|was|will\s+be)\s+)?(?:due|owed|pending|unpaid|outstanding|payable|remains?|remaining)\b",
+            after,
+        )) or bool(re.match(r"\s*(?:will|shall)\s+(?:be\s+)?(?:paid|pay|receive)\b", after))
+        deferred_before = bool(re.search(
+            r"\b(?:due|owed|pending|unpaid|outstanding|balance|remaining)\s*(?:of|is|was|:)?\s*$",
+            before,
+        ))
+        if deferred_after or deferred_before:
             role = "balance"
         elif re.search(r"\b(deduction|deductions|fee|fees|charge|charges)\s*(?:of|is|was|:)?\s*$", before) or "பிடித்தம்" in before[-16:]:
             role = "adjustment"

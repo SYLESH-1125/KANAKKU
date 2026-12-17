@@ -81,6 +81,29 @@ def test_future_balance_is_not_reported_as_received():
     assert candidate.payment_direction == "UNKNOWN"
 
 
+def test_asr_style_due_amount_after_received_split_is_not_a_receipt():
+    candidate = interpret_financial_text(
+        "Lakshmi Blau's stitching total 1500 rupees. Received 500 cash and 400 UPI. "
+        "600 is due next week."
+    )
+    assert candidate.agreed_amount_paise == 150_000
+    assert [(p.amount_paise, p.payment_method) for p in candidate.payments] == [
+        (50_000, "CASH"), (40_000, "UPI")
+    ]
+    assert candidate.due_date_phrase == "next week"
+    assert "due_date" in candidate.unresolved_fields
+
+
+def test_paid_amount_with_following_remaining_balance_stays_split():
+    candidate = interpret_financial_text(
+        "Cooperative paid 1200 for milk; 800 remains from 2000"
+    )
+    assert candidate.agreed_amount_paise == 200_000
+    assert [(p.amount_paise, p.payment_method) for p in candidate.payments] == [
+        (120_000, "UNKNOWN")
+    ]
+
+
 def test_expense_has_out_direction_and_no_payment_claim():
     candidate = interpret_financial_text("Spent 300 rupees on petrol")
     assert candidate.intent == "record_expense"

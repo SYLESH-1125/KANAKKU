@@ -13,6 +13,7 @@ dependencies = [
     "pypdfium2",
     "rapidocr",
     "faster-whisper==1.2.1",
+    "av>=11,<19", # faster-whisper 1.2.1 passes metadata_errors, removed in PyAV 19
     "rapidfuzz==3.14.7",
     "python-multipart==0.0.35",
 ]

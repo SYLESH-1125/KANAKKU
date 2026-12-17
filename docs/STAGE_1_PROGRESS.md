@@ -13,7 +13,7 @@ Updated: 2026-12-17. Baseline commit: `ea7b311`.
 | Deterministic multilingual rules | IMPLEMENTED; PARTIAL ACCURACY | 100-case synthetic rules evaluation: 75% intent, 89% exact receipt totals, 0 false receipt rows among no-receipt fixtures; this is not production accuracy. |
 | Gemma E4B / Qwen fallback | LOCAL VERIFIED | One synthetic Gemma structured extraction completed. Gemma abstained on intent; rules preserved the ₹1,500 work value and ₹500/₹400 split. Abstention is not treated as a contradiction. User benchmark remains preliminary (12 cases). |
 | Mobile voice capture | IMPLEMENTED; DEVICE UNVERIFIED | Expo Audio recording, playback, retry, upload and review code exists; TypeScript/Jest/focused ESLint pass. Physical phone journey untested. |
-| Faster Whisper | MODEL INITIALIZATION VERIFIED | Existing offline Small model loaded with CPU INT8/four threads. Real English/Tamil recording transcription accuracy was not measured. |
+| Faster Whisper | SYNTHETIC ENGLISH ASR SMOKE VERIFIED | Existing offline Small model transcribed an 11.5s Windows en-IN TTS WAV on CPU INT8/four threads after pinning compatible PyAV. Amounts/methods and future due status survived deterministic parsing; the service name was misheard. Human, Tamil and physical-phone audio remain unverified. |
 | OCR/document understanding | PARTIAL | Existing RapidOCR and evidence upload exist. OCR-to-existing-claim mismatch review is incomplete. |
 | Evidence/customer acknowledgment | API VERIFIED; QR DEVICE FLOW UNVERIFIED | Database-backed flow creates scoped link, opens the public page, accepts a response and updates worker status. Physical QR scan/second-device path not tested. |
 | CSV history import | BACKEND IMPLEMENTED; MOBILE REVIEW PARTIAL | Import persists review-only source observations and is idempotent; mobile row review/classification is incomplete. |
@@ -35,15 +35,16 @@ Updated: 2026-12-17. Baseline commit: `ea7b311`.
 
 ## Verification from this pass
 
-- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **223 passed** (latest run; 1 optional SOCKS dependency warning).
+- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **225 passed** after the PyAV pin and future-balance regression fix.
 - Stage 1 API lifecycle test: included in the suite; work, two payments, idempotent retry, later settlement, public acknowledgment and outbox assertions passed.
 - Ruff: `.tools/python313/python.exe -m ruff check app tests scripts` — **passed**.
 - Mobile TypeScript: `npm run typecheck` — **passed**.
 - Mobile Jest: **28 suites, 247 tests passed**.
 - Focused ESLint on changed Stage 1 mobile/API files — **passed**.
-- Offline Whisper model initialization — **passed**; no real speech recording was transcribed here.
+- Offline Whisper initialization and one synthetic English TTS transcription — **passed**. PyAV 19 incompatibility was found and resolved with `av>=11,<19` (local version 18.1.1).
 - Ollama API connection and Gemma structured inference — **passed** on synthetic text. Rules retained the supported financial facts; worker confirmation is still required.
 - WhatsApp regression tests — **22 passed** (full suite includes them); credential-free state is safely disabled and Meta is not called.
+- Latest 100-case rules-only evaluation: **75% intent**, **89% exact receipt totals**, **0 false-received rows**; held-out 20: **95% intent, 100% exact receipt, 0 false-received rows**. This is a synthetic parser benchmark, not production accuracy.
 - Physical phone recording, real Tamil/mixed speech quality, external Meta WhatsApp, second-device QR scan and cross-stage assessed end-to-end remain unverified.
 
 ## Remaining work

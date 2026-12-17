@@ -25,6 +25,14 @@ Rules-only execution in this workspace:
 - False receipt on cases labelled no receipt: 0/52. `tests/unit/test_financial_evaluation_corpus.py` checks this explicitly.
 - Model output, persistence and audio are not involved in rules mode. Runtime about 0.1 ms median / 0.3 ms p95 for the parser, not model latency.
 
+## Local integration checks (2026-12-17)
+
+- Ollama loopback and one `gemma4:e4b` structured extraction were exercised with synthetic text. Gemma returned `unknown` intent and no payments; the deterministic validator retained the correct work intent, ₹1,500 agreed value and ₹500 cash + ₹400 UPI receipts. This is a single smoke case, not a new benchmark.
+- Faster Whisper Small was initialized from the offline cache and then run against one short Windows `en-IN` synthetic TTS WAV (11.5 seconds). Transcript: “Lakshmi Blau's stitching total 1500 rupees. Received 500 cash and 400 UPI. 600 is due next week.”
+- On that transcript, deterministic extraction kept ₹1,500 agreed, ₹500 CASH and ₹400 UPI, preserved `next week` as an unresolved due date, and did not turn the ₹600 future balance into a receipt. `service` and `customer` remain unresolved because ASR rendered “blouse” as “Blau's”; worker review is required.
+- This was not a human recording and does not establish Tamil, code-switching, noise robustness, WER/CER, latency distribution or mobile-to-server recording quality.
+- The first decode exposed `faster-whisper==1.2.1` versus `av==19.1.0` incompatibility (`metadata_errors` removed in PyAV 19). The project now constrains `av>=11,<19`; local isolated runtime uses PyAV 18.1.1. The official upstream source has the compatibility change on its main branch, but the pinned project release remains 1.2.1 ([upstream issue](https://github.com/SYSTRAN/faster-whisper/issues/1738), [upstream fix](https://github.com/SYSTRAN/faster-whisper/blob/master/faster_whisper/audio.py)).
+
 Run the deterministic baseline (no Ollama call):
 
 ```powershell
@@ -49,4 +57,4 @@ The model mode records raw and validator output side by side and must be run sep
 
 ## Required next evaluation
 
-Record 30 consented or synthetic audios (10 English, 10 Tamil, 10 code-switched), compare reference transcripts and extracted roles, and report WER/CER, amount-role and method accuracy, intent confusion, field omissions, overstatement/false receipt, cold/warm latency, and memory. Separately test the API commit and worker-confirmation boundary against a disposable PostgreSQL database. The 12-case user benchmark and this synthetic corpus are engineering signals, not production accuracy guarantees.
+Record 30 consented or synthetic audios (10 English, 10 Tamil, 10 code-switched), compare reference transcripts and extracted roles, and report WER/CER, amount-role and method accuracy, intent confusion, field omissions, overstatement/false receipt, cold/warm latency, and memory. The single synthetic English TTS run above is only a wiring/safety smoke check. Separately test the API commit and worker-confirmation boundary against a disposable PostgreSQL database. The 12-case user benchmark and this synthetic corpus are engineering signals, not production accuracy guarantees.
