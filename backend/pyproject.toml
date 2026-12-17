@@ -1,0 +1,35 @@
+[project]
+name = "kanakku-backend"
+version = "0.1.0"
+description = "KANAKKU 2.0 server"
+requires-python = ">=3.12"
+# Packages are added in the phase that first needs them.
+dependencies = [
+    "fastapi[standard]",
+    "pydantic-settings",
+    "psycopg[binary,pool]",
+    "onnxruntime", # runs the receipt reader on this computer, with no paid service
+    "pillow",
+    "pypdfium2",
+    "rapidocr",
+    "faster-whisper==1.2.1",
+    "rapidfuzz==3.14.7",
+    "python-multipart==0.0.35",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pixeltable-pgserver", # local PostgreSQL, so Docker is not needed
+    "pytest",
+    "ruff",
+]
+
+[tool.fastapi]
+entrypoint = "app.main:app"
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

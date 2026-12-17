@@ -1,0 +1,5 @@
+# The server plus a local database and the test tools, for running on a laptop.
+-r requirements.txt
+pixeltable-pgserver==0.7.2
+pytest==9.2.0
+ruff==0.17.7
