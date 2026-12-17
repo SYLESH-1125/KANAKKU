@@ -85,6 +85,12 @@ class Settings(BaseSettings):
             "whatsapp_verify_token", "KANAKKU_WHATSAPP_VERIFY_TOKEN", "WHATSAPP_VERIFY_TOKEN"
         ),
     )
+    # Account IDs and test-recipient metadata help operators reconcile Meta dashboard setup;
+    # they are not used as authorization or as a message destination by the webhook adapter.
+    whatsapp_business_account_id: str = ""
+    whatsapp_app_id: str = ""
+    whatsapp_test_sender: str = ""
+    whatsapp_test_recipient: str = ""
     # The number workers message, shown in the app. Not a secret. Digits only, e.g. 9198...
     whatsapp_number: str = Field(
         "",
@@ -92,7 +98,7 @@ class Settings(BaseSettings):
             "whatsapp_number", "KANAKKU_WHATSAPP_NUMBER", "WHATSAPP_NUMBER"
         ),
     )
-    whatsapp_api: str = "https://graph.facebook.com/v23.0"
+    whatsapp_api: str = "https://graph.facebook.com/v25.0"
     # Supabase Auth phone sign-in sends and checks login codes when both are set. The key is the
     # project's public "anon" or "publishable" key, never the service key.
     supabase_url: str = Field(

@@ -48,6 +48,10 @@ def test_missing_credentials_do_not_activate_whatsapp_even_when_enabled():
     assert not config.whatsapp_ready
 
 
+def test_whatsapp_graph_api_defaults_to_configured_v25_endpoint():
+    assert Settings(_env_file=None).whatsapp_api == "https://graph.facebook.com/v25.0"
+
+
 def test_accepts_settings_meta_knows(monkeypatch):
     meta_says(
         monkeypatch, 200, {"display_phone_number": "+1 555-123-4567", "verified_name": "Test"}

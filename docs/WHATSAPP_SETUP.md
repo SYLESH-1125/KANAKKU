@@ -1,62 +1,124 @@
-# WhatsApp integration status and setup
+# WhatsApp Cloud API setup and test status
 
 Updated: 2026-12-17.
 
-## What already exists
+## Current status
 
 | Capability | State | Evidence / boundary |
 |---|---|---|
-| Meta Cloud API sender and bounded media downloader | IMPLEMENTED_UNVERIFIED | `backend/app/services/whatsapp_client.py`; calls the Graph API with backend-only token and caps media downloads. No Meta account credentials are configured. |
-| Webhook verification and message signature | LOCAL_VERIFIED | `backend/app/api/whatsapp.py` checks the verify token and `X-Hub-Signature-256`; API tests use a fake sender and synthetic signed requests. |
-| Worker linking | LOCAL_VERIFIED | App creates a short-lived one-time code; sender must message it from the account phone. The bot stores explicit WhatsApp consent. |
-| Text capture and reviewed save | LOCAL_VERIFIED | Text/interactive flows create a draft, ask for missing fields and require Save. Existing save writes the legacy transaction/sync model, not the new Stage 1 work/payment claims. |
-| Receipt-image capture | LOCAL_VERIFIED with mocked OCR in API tests | Existing RapidOCR parser and mismatch prompt distinguish receipt observation from the worker's message. External Meta media retrieval and real receipt OCR were not exercised here. |
-| Audio notes, Stage 1 split payments and unified capture service | NOT_IMPLEMENTED | Webhook handler currently handles text, interactive replies, images and documents; it does not accept WhatsApp audio or write the new Stage 1 claim model. |
-| Live Meta account and phone number | BLOCKED on account setup | `backend/.env` has no WhatsApp API credentials. The requested display number has been set locally, but no phone-number ID/token exists to send or receive messages. |
-| Local simulator | SIMULATED ONLY IN TESTS | Automated tests use a fake Meta sender. There is no separate interactive local simulator endpoint. |
+| Credentials and provider configuration | LOCAL_VERIFIED | Backend settings load the enabled provider and required credential fields. Secret values are never printed in the readiness output. |
+| Meta phone-number lookup | LIVE_VERIFIED | The configured phone-number ID was accepted by Graph API v25.0. |
+| Outbound API test | LIVE_VERIFIED | Meta accepted one `hello_world` template test message to the configured test recipient. This confirms API submission, not delivery or a reply. |
+| Webhook signature and verification logic | LOCAL_VERIFIED | `GET` verification and `POST` HMAC-SHA256 signature checks are covered by API tests. |
+| Restricted local webhook ingress | LOCAL_VERIFIED | `backend/app/whatsapp_ingress.py` accepts only the exact webhook GET/POST route, checks challenge/signature, caps payloads and forwards to the loopback API. |
+| Cloudflare Quick Tunnel | IMPLEMENTED_UNVERIFIED | Project-local Cloudflare-signed `cloudflared` installed at `.tools/cloudflared.exe`. The temporary public URL is produced at startup. |
+| Public inbound webhook | IMPLEMENTED_UNVERIFIED | Quick Tunnel is running. Meta callback verification/subscription and a real inbound message still require Meta dashboard action. This environment's DNS probe did not resolve the generated hostname, so public reachability is not yet verified. |
+| Canonical Stage 1 writes through WhatsApp | NOT_IMPLEMENTED | The existing linked text flow saves the legacy transaction/sync model. Do not link an account or confirm a financial save through WhatsApp until this adapter uses the canonical Stage 1 service. |
+| WhatsApp audio notes | NOT_IMPLEMENTED | The webhook does not route audio notes through the shared Whisper capture flow. |
 
-`KANAKKU_ENABLE_WHATSAPP` now defaults to `false`. Credentials do not activate webhooks or outbound sends unless the flag is turned on and all required values exist. The local, ignored `backend/.env` now sets the display/chat number to `916382130143`. The provider remains off until Meta setup is complete.
+The local ignored `backend/.env` contains the configured secrets and non-secret Meta IDs. It is not tracked. Never print or share secret values. The provider is enabled in that local file; disabling it and restarting the backend turns the provider off.
 
-## Credentials and identifiers needed
+## Callback endpoint
 
-Configure these in `backend/.env` only; never paste token or app-secret values into chat or commit them:
+Current Quick Tunnel host (valid only while its tunnel process is running):
 
-- `KANAKKU_ENABLE_WHATSAPP=true`
-- `KANAKKU_WHATSAPP_NUMBER=916382130143` — display/chat number in digits with country code.
-- `KANAKKU_WHATSAPP_PHONE_NUMBER_ID=...` — Meta's business phone-number ID. This is **not** the phone number.
-- `KANAKKU_WHATSAPP_TOKEN=...` — server access token with the required WhatsApp permissions.
-- `KANAKKU_WHATSAPP_APP_SECRET=...` — Meta app secret used to authenticate webhook payloads.
-- `KANAKKU_WHATSAPP_VERIFY_TOKEN=...` — a private random string you choose and enter identically in Meta's webhook setup.
-
-The code uses an access token for the configured phone-number ID. For a durable server integration, use a system-user token assigned to the WhatsApp Business Account and the WhatsApp messaging/management permissions. Meta documents system-user token management [here](https://developers.facebook.com/docs/business-management-apis/system-users/install-apps-and-generate-tokens/) and the phone-number registration edge [here](https://developers.facebook.com/docs/graph-api/reference/whats-app-business-account-to-number-current-status/register/).
-
-## Meta account steps
-
-1. Sign into the Meta Business account that owns KANAKKU's WhatsApp app/WABA.
-2. In Meta Developers, open the app's WhatsApp product/API Setup. Add or select `6382130143` with India country code, complete the phone verification flow, and note the **Phone number ID**. Do not deregister or remove an existing WhatsApp number from another account/app as a guess; if the number is already in use, review Meta's current coexistence/migration options before changing it.
-3. Create a System User token with only the WhatsApp assets and permissions needed for messaging/management. Configure it directly in the local backend `.env`; do not send its value to me.
-4. Copy the Meta App Secret into `KANAKKU_WHATSAPP_APP_SECRET`. Generate a separate random webhook verify string and set it as `KANAKKU_WHATSAPP_VERIFY_TOKEN` in both places.
-5. Deploy/reuse a publicly reachable HTTPS backend URL. A laptop localhost or LAN address cannot receive Meta's webhook. Set the callback URL to `https://<host>/api/v1/whatsapp/webhook`, enter the same verify token, and subscribe the WhatsApp `messages` webhook field. Meta's webhook guide requires HTTPS, challenge verification, and recommends validating the SHA-256 request signature; this repository implements those checks ([Meta webhook guide](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/)).
-6. Turn on `KANAKKU_ENABLE_WHATSAPP`, restart the backend, and run the read-only connection check below. This verifies the configured phone-number ID and returned display number without sending a message.
-7. Send a test message from an allowed test recipient, link it through the authenticated KANAKKU account, then verify inbound webhook, draft review, explicit save, and response delivery. No messages are sent by the connection check.
-
-If the number is already used by WhatsApp Messenger/Business, pause before removing it. Meta's newer Business Platform documents coexistence options, but eligibility and migration depend on the existing account ([WhatsApp Business Platform overview](https://developers.facebook.com/documentation/business-messaging/whatsapp/overview)).
-
-## Local diagnostic
-
-From PowerShell:
-
-```powershell
-Set-Location "C:\Users\SANJAY S\Downloads\kanakku\backend"
-$env:PYTHONPATH = (Resolve-Path ".venv\Lib\site-packages").Path
-..\.tools\python313\python.exe -m app.services.whatsapp_check
+```text
+https://operate-buck-stop-quote.trycloudflare.com
 ```
 
-The diagnostic reports missing variable names, token expiry/permission/ID failures, or a display-number mismatch; it never prints the token. It performs a read-only Graph API lookup when credentials are configured. Restart FastAPI after changing `.env` because settings are read at process startup.
+Register this complete callback URL in Meta:
 
-## Current release limitations
+```text
+https://operate-buck-stop-quote.trycloudflare.com/api/v1/whatsapp/webhook
+```
 
-- Live Meta access remains unverified until the business phone is registered, credentials are configured and the webhook is reachable over HTTPS.
-- WhatsApp's current capture path saves a single legacy transaction; Stage 1 work with several payment claims still needs a shared channel-to-capture integration.
-- WhatsApp voice notes and the requested guided IVR are not implemented.
-- Webhook messages are deduplicated, but sending and processing are not backed by a durable queue; an app crash after returning HTTP 200 can lose a message. A production webhook should persist accepted events before acknowledging them.
+The callback path is exactly `/api/v1/whatsapp/webhook`. The app handles Meta's GET challenge at that path and signed POST message notifications at the same path. In the Meta app's WhatsApp webhook configuration, subscribe to the `messages` field. Ensure the app is subscribed to the configured WhatsApp Business Account; Meta exposes this as the WABA `subscribed_apps` relationship. Enter the value already stored in `KANAKKU_WHATSAPP_VERIFY_TOKEN` into Meta's Verify Token field; do not put it in chat.
+
+## Start the API and restricted ingress (PowerShell)
+
+Run the API in one terminal. It binds only to loopback and is not the Cloudflare Tunnel origin.
+
+```powershell
+$root = "C:\Users\SANJAY S\Downloads\kanakku"
+Set-Location "$root\backend"
+$env:PYTHONPATH = (Resolve-Path ".tools\site-packages").Path + ";" + (Resolve-Path ".venv\Lib\site-packages").Path
+$env:HF_HOME = "$root\.tools\huggingface"
+& "$root\.tools\python313\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+In a second PowerShell window, perform the read-only Meta configuration check (no message is sent):
+
+```powershell
+$root = "C:\Users\SANJAY S\Downloads\kanakku"
+Set-Location "$root\backend"
+$env:PYTHONPATH = (Resolve-Path ".tools\site-packages").Path + ";" + (Resolve-Path ".venv\Lib\site-packages").Path
+& "$root\.tools\python313\python.exe" -m app.services.whatsapp_check
+```
+
+Expected success is `WhatsApp settings accepted by Meta.` It does not print token or secret contents.
+
+Run the dedicated ingress in a second terminal. It binds only to loopback on port 8001:
+
+```powershell
+$root = "C:\Users\SANJAY S\Downloads\kanakku"
+Set-Location "$root\backend"
+$env:PYTHONPATH = (Resolve-Path ".tools\site-packages").Path + ";" + (Resolve-Path ".venv\Lib\site-packages").Path
+& "$root\.tools\python313\python.exe" -m uvicorn app.whatsapp_ingress:app --host 127.0.0.1 --port 8001 --no-access-log
+```
+
+The ingress disables docs/OpenAPI, accepts only `/api/v1/whatsapp/webhook` with GET or POST, validates the Meta verify challenge or `X-Hub-Signature-256`, enforces a 1 MB body limit and forwards to the same API endpoint on `127.0.0.1:8000`. Other paths return 404. The backend verifies the forwarded request again.
+
+## Start the temporary Cloudflare Quick Tunnel
+
+Cloudflare Quick Tunnels generate a temporary random `trycloudflare.com` hostname without requiring a Cloudflare-managed domain. The local executable was downloaded from Cloudflare's official release and its Authenticode signature was verified as Cloudflare, Inc. ([official downloads](https://developers.cloudflare.com/tunnel/downloads/)).
+
+```powershell
+$root = "C:\Users\SANJAY S\Downloads\kanakku"
+& "$root\.tools\cloudflared.exe" --version
+& "$root\.tools\cloudflared.exe" tunnel --url http://127.0.0.1:8001
+```
+
+Keep this process running and copy the `https://<random-words>.trycloudflare.com` URL it prints. The current session generated `https://operate-buck-stop-quote.trycloudflare.com`. The tunnel targets the dedicated ingress on port 8001, never the full API on port 8000. Do not use the temporary hostname for production; it changes after restart. Cloudflare describes Quick Tunnels as temporary development tunnels [here](https://developers.cloudflare.com/tunnel/get-started/trycloudflare/).
+
+## Configure Meta and exercise inbound safely
+
+In Meta Developers for the configured app:
+
+1. Open **WhatsApp → Configuration → Webhooks** (label may vary by dashboard version).
+2. Set Callback URL to `https://operate-buck-stop-quote.trycloudflare.com/api/v1/whatsapp/webhook` and enter the existing `KANAKKU_WHATSAPP_VERIFY_TOKEN` as Verify Token.
+3. Verify and save the callback, then subscribe the WhatsApp `messages` field and confirm the app is subscribed to the WABA.
+4. From the configured test recipient (`+91 6382130143`), send only `Hi` to the configured test sender (`+1 555 634 8309`). Keep that WhatsApp sender unlinked to a KANAKKU worker. The expected result is a generic unlinked/help response and no financial record.
+5. Check the backend terminal for the webhook request. The route rejects unsigned POST payloads and invalid GET verification tokens.
+
+Do not send a financial statement, link a worker, or press a WhatsApp “Save” action in this test: the current adapter still writes the legacy transaction model rather than Stage 1 work/payment claims. The real outbound API test has already been submitted successfully; do not repeat it unless you need another test message.
+
+To verify ingress isolation, request the tunnel root URL or `/api/v1/health`; both should return 404. Meta's callback verification is the actual GET challenge test.
+
+## Configuration keys
+
+Required to activate the provider:
+
+- `KANAKKU_ENABLE_WHATSAPP=true`
+- `KANAKKU_WHATSAPP_TOKEN`
+- `KANAKKU_WHATSAPP_PHONE_NUMBER_ID`
+- `KANAKKU_WHATSAPP_APP_SECRET`
+- `KANAKKU_WHATSAPP_VERIFY_TOKEN`
+- `KANAKKU_WHATSAPP_NUMBER`
+- `KANAKKU_WHATSAPP_API=https://graph.facebook.com/v25.0`
+
+Dashboard metadata, not used for authorization or delivery:
+
+- `KANAKKU_WHATSAPP_BUSINESS_ACCOUNT_ID`
+- `KANAKKU_WHATSAPP_APP_ID`
+- `KANAKKU_WHATSAPP_TEST_SENDER`
+- `KANAKKU_WHATSAPP_TEST_RECIPIENT`
+
+Credentials remain backend-only. The test recipient must be an allowed recipient in Meta's test setup. App access-token permissions and test-number restrictions are controlled by Meta.
+
+## Limitations
+
+- Live inbound delivery remains unverified until the Quick Tunnel is running, Meta verifies/subscribes the callback, and a test `Hi` arrives.
+- The current Cloudflare connector established successfully, but this execution environment returned NXDOMAIN for the generated hostname; confirm it resolves from your browser/phone before entering the callback in Meta. The hostname may take time to propagate or may be affected by this environment's DNS.
+- Outbound acceptance verifies Graph API submission only; delivery status needs a status webhook or recipient confirmation.
+- The WhatsApp linked capture path currently saves the legacy transaction/sync model. It is not a canonical Stage 1 financial capture path.
+- Audio notes and a durable message queue are not implemented. A crash after the webhook returns HTTP 200 could lose the message; keep this integration on test traffic only.
