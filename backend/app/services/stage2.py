@@ -1,0 +1,879 @@
+"""Versioned, explainable reconciliation over immutable Stage 1 observations.
+
+This is a minimum TrustGraph: relational edges and deterministic findings, not a fraud score.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+
+from psycopg import Connection
+from psycopg import Error as PsycopgError
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool, PoolClosed, PoolTimeout
+
+from app.ingestion.documents.receipt_file import read_lines
+from app.ingestion.documents.receipt_parser import parse_receipt
+from app.services.files import read as read_file
+
+SCHEMA_VERSION = 1
+RUBRIC_VERSION = "PAE-1"
+_ENGINE_VERSION = "rapidocr-receipt-parser-v1"
+
+
+def _one(connection: Connection, query: str, params: tuple[Any, ...] = ()) -> Any:
+    with connection.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(query, params).fetchone()
+
+
+def _all(connection: Connection, query: str, params: tuple[Any, ...] = ()) -> list[Any]:
+    with connection.cursor(row_factory=dict_row) as cursor:
+        return cursor.execute(query, params).fetchall()
+
+
+def _json(value: Any) -> Any:
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    return value
+
+
+def process_one(connection: Connection, files_root: Path) -> bool:
+    """Claim and atomically process one durable outbox event; safe across worker concurrency."""
+    event = None
+    try:
+        with connection.transaction():
+            event = _one(connection,
+                """select event_id,worker_id,event_type,schema_version,aggregate_type,aggregate_id,payload
+                   from stage2_outbox_events
+                   where status in ('PENDING','FAILED','PROCESSING') and available_at <= now()
+                     and (status <> 'PROCESSING' or locked_at < now() - interval '2 minutes')
+                   order by created_at for update skip locked limit 1""",
+            )
+            if not event:
+                return False
+            connection.execute(
+                """update stage2_outbox_events set status='PROCESSING', locked_at=now(),
+                   attempts=attempts+1,last_error=null where event_id=%s""", (event["event_id"],)
+            )
+            if event["schema_version"] != SCHEMA_VERSION:
+                raise ValueError("UNSUPPORTED_EVENT_SCHEMA")
+            if event["event_type"] in {"financial.claim.committed", "financial.claim.corrected", "financial.claim.voided", "payment.allocation.proposed"}:
+                if event["aggregate_type"] == "WORK_EVENT":
+                    _reconcile_work(connection, files_root, event)
+                else:
+                    _reconcile_simple_claim(connection, event)
+            elif event["event_type"] == "evidence.attached":
+                _process_evidence(connection, files_root, event["worker_id"], event["payload"])
+                _reconcile_evidence_target(connection, event["worker_id"], event["payload"])
+            elif event["event_type"] == "counterparty.responded":
+                _process_response(connection, event)
+                _reconcile_aggregate(connection, event["worker_id"], event["aggregate_type"], event["aggregate_id"])
+            elif event["event_type"] == "source.observation.imported":
+                _normalize_import(connection, event)
+            elif event["event_type"] == "financial.reconciliation.updated":
+                pass  # Stage 3/4-facing notification: consumed by downstream workers, no self-loop.
+            elif event["event_type"] == "cash.origin.proposed":
+                _process_cash_origin(connection,event)
+            connection.execute(
+                """update stage2_outbox_events set status='DELIVERED',delivered_at=now(),
+                   locked_at=null,last_error=null,completed_schema_version=%s where event_id=%s""",
+                (SCHEMA_VERSION, event["event_id"]),
+            )
+        return True
+    except (PsycopgError, ValueError, KeyError, TypeError, OSError, IndexError, RuntimeError) as exc:
+        # The failed event's transaction has rolled back. Store a bounded diagnostic separately.
+        if event:
+            attempt = connection.execute(
+                "select attempts from stage2_outbox_events where event_id=%s", (event["event_id"],)
+            ).fetchone()
+            count = (attempt[0] if attempt else 0) + 1
+            connection.execute(
+                """update stage2_outbox_events set status='FAILED',locked_at=null,
+                   available_at=now() + (%s * interval '1 second'),last_error=%s,
+                   last_error_code=%s where event_id=%s""",
+                (min(2**min(count, 8), 300), str(exc)[:500], type(exc).__name__[:80], event["event_id"]),
+            )
+        return True
+
+
+def consume_available(pool: ConnectionPool, files_root: Path, limit: int = 50) -> int:
+    count = 0
+    while count < limit:
+        with pool.connection() as connection:
+            connection.autocommit = True
+            worked = process_one(connection, files_root)
+            connection.autocommit = False
+        if not worked:
+            break
+        count += 1
+    return count
+
+
+def run_worker(pool: ConnectionPool, files_root: Path, stop: Any) -> None:
+    while not stop.is_set():
+        try:
+            if not consume_available(pool, files_root, limit=20):
+                stop.wait(0.5)
+        except PoolClosed:
+            return
+        except PoolTimeout:
+            stop.wait(1)
+
+
+def _normalize_source(connection: Connection, worker: UUID, source_id: UUID | None) -> UUID | None:
+    if not source_id:
+        return None
+    existing = connection.execute(
+        "select id from stage2_normalized_observations where worker_id=%s and source_observation_id=%s",
+        (worker, source_id),
+    ).fetchone()
+    if existing:
+        return existing[0]
+    row = connection.execute(
+        """select source_type,source_record_reference,captured_at,parsed_candidate,content_text
+           from source_observations where worker_id=%s and id=%s""", (worker, source_id)
+    ).fetchone()
+    if not row:
+        raise ValueError("SOURCE_OBSERVATION_NOT_FOUND")
+    source_type, record_reference, captured, candidate, text = row
+    row_data = candidate if isinstance(candidate, dict) else {}
+    payment = row_data.get("candidate", row_data)
+    if not isinstance(payment, dict):
+        payment = {}
+    source_reference = payment.get("reference") or row_data.get("reference")
+    amount = payment.get("amount_paise") if isinstance(payment, dict) else None
+    direction = payment.get("direction") if isinstance(payment, dict) else None
+    occurred_at = None
+    raw_date = payment.get("date") or row_data.get("date")
+    if isinstance(raw_date, str):
+        try:
+            occurred_at = datetime.fromisoformat(raw_date)
+        except ValueError:
+            occurred_at = None
+    provider = "CSV_IMPORT" if source_type == "CSV" else source_type
+    normalized_id = uuid4()
+    connection.execute(
+        """insert into stage2_normalized_observations
+           (worker_id,id,source_observation_id,source_record_reference,source_provider,source_type,environment,
+            source_reference,amount_paise,currency,direction,occurred_at,captured_at,
+            authentication_status,payload,limitations)
+           values (%s,%s,%s,%s,%s,%s,'USER_SUPPLIED',%s,%s,'INR',%s,%s,%s,'UNAUTHENTICATED',%s,%s)""",
+        (worker, normalized_id, source_id, record_reference, provider, source_type, source_reference, amount,
+         direction if direction in {"IN", "OUT"} else None, occurred_at, captured,
+         Jsonb({"text_present": bool(text), "parsed": row_data}),
+         Jsonb(["Self-reported/imported content; issuer and authenticity not independently validated."])),
+    )
+    return normalized_id
+
+
+def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, Any]) -> None:
+    worker, work_id = event["worker_id"], event["aggregate_id"]
+    work = _one(connection,
+        """select w.version,w.income_stream_id,w.completion_status,w.work_date,
+                  w.platform_base_earnings_paise,w.platform_incentives_paise,w.platform_gross_earnings_paise,
+                  w.platform_deductions_paise,w.platform_net_settlement_paise,
+                  i.occupation_code,i.label
+           from work_events w join income_streams i on i.worker_id=w.worker_id and i.id=w.income_stream_id
+           where w.worker_id=%s and w.id=%s""", (worker, work_id)
+    )
+    if not work:
+        # Import-only or void events may refer to a non-work aggregate.
+        if event["event_type"] == "financial.claim.committed":
+            raise ValueError("WORK_AGGREGATE_NOT_FOUND")
+        return
+    lines = _all(connection,
+        """select id,description,quantity,unit,agreed_amount_paise,unit_rate_paise from work_line_items
+           where worker_id=%s and work_event_id=%s order by id""", (worker, work_id)
+    )
+    payments = _all(connection,
+        """select p.id,p.amount_paise,p.payment_method,p.claim_kind,p.financial_class,
+                  p.reported_status,p.paid_at,p.reference,p.source_observation_id,p.version,
+                  coalesce(sum(a.allocated_paise),0) allocated
+           from payment_claims p left join allocation_claims a
+             on a.worker_id=p.worker_id and a.payment_claim_id=p.id and a.work_event_id=%s
+           where p.worker_id=%s and (p.id in (select payment_claim_id from allocation_claims where worker_id=%s and work_event_id=%s)
+                or p.claim_kind='ADVANCE')
+           group by p.worker_id,p.id order by p.id""",
+        (work_id, worker, worker, work_id)
+    )
+    source_ids = connection.execute(
+        """select source_observation_id from work_events where worker_id=%s and id=%s and source_observation_id is not null
+           union select distinct source_observation_id from payment_claims where worker_id=%s
+           and id in (select payment_claim_id from allocation_claims where worker_id=%s and work_event_id=%s)
+           and source_observation_id is not null""",
+        (worker, work_id, worker, worker, work_id),
+    ).fetchall()
+    for (source_id,) in source_ids:
+        normalized = _normalize_source(connection, worker, source_id)
+        connection.execute(
+            """insert into stage2_relationships(worker_id,id,from_type,from_id,relationship,to_type,to_id,status,provenance)
+               values (%s,%s,'SOURCE_OBSERVATION',%s,'ASSERTS','WORK_EVENT',%s,'DECLARED',%s)
+               on conflict do nothing""",
+            (worker, uuid4(), source_id, work_id, Jsonb({"stage": 1, "source_type": "worker_capture"})),
+        )
+        if normalized is None:
+            raise ValueError("NORMALIZATION_FAILED")
+
+    agreed_known = all(line["agreed_amount_paise"] is not None for line in lines)
+    work_value = sum(int(line["agreed_amount_paise"] or 0) for line in lines) if agreed_known else None
+    receipts = 0
+    assessment_by_payment: dict[str, dict[str, Any]] = {}
+    for payment in payments:
+        # A payment identity is claim-scoped until an external unique reference proves equivalence.
+        # No amount/date-only merge is allowed.
+        claim_id = payment["id"]
+        claim_link=connection.execute("select payment_identity_id from stage2_payment_claim_links where worker_id=%s and payment_claim_id=%s",(worker,claim_id)).fetchone()
+        identity = connection.execute(
+            "select id,amount_paise from stage2_payment_identities where worker_id=%s and reference_namespace=%s and reference_value=%s and amount_paise=%s order by created_at limit 1",
+            (worker, "WORKER_REPORTED_REFERENCE", payment["reference"], payment["amount_paise"]),
+        ).fetchone() if payment["reference"] else None
+        conflicting_identity=connection.execute(
+            "select id,amount_paise from stage2_payment_identities where worker_id=%s and reference_namespace=%s and reference_value=%s order by created_at limit 1",
+            (worker,"WORKER_REPORTED_REFERENCE",payment["reference"]),
+        ).fetchone() if payment["reference"] else None
+        ref_conflict=bool(not identity and conflicting_identity and conflicting_identity[1]!=payment["amount_paise"])
+        if claim_link:
+            canonical_id=claim_link[0]
+        elif identity:
+            canonical_id = identity[0]
+            connection.execute(
+                """update stage2_payment_identities set status='CANDIDATE',assessment_version=assessment_version+1
+                   where worker_id=%s and id=%s""", (worker, canonical_id)
+            )
+        else:
+            canonical_id = uuid4()
+            connection.execute(
+                """insert into stage2_payment_identities
+                   (worker_id,id,status,matching_basis,reference_namespace,reference_value,amount_paise,
+                    direction,first_occurred_at) values (%s,%s,%s,%s,%s,%s,%s,'IN',%s)""",
+                (worker, canonical_id, "UNRESOLVED" if ref_conflict or not payment["reference"] else "CANDIDATE",
+                 "REFERENCE_CONFLICT_NEW_IDENTITY" if ref_conflict else ("WORKER_DECLARED_REFERENCE_CANDIDATE" if payment["reference"] else "CLAIM_SCOPED_NO_EXTERNAL_ID"),
+                 "WORKER_REPORTED" if payment["reference"] else None, payment["reference"], payment["amount_paise"], payment["paid_at"]),
+            )
+        if ref_conflict:
+            _finding(connection, worker, work_id, work["version"], "CONTRADICTION", "PAYMENT_REFERENCE_CONFLICT",
+                     "A repeated reference is associated with different amounts. The records were kept as separate payment identities.",
+                     [str(conflicting_identity[0]), str(claim_id)], ["A worker-reported reference is not issuer-authenticated."])
+        connection.execute("insert into stage2_payment_claim_links(worker_id,payment_claim_id,payment_identity_id) values (%s,%s,%s) on conflict(worker_id,payment_claim_id) do nothing",(worker,claim_id,canonical_id))
+        # Attach exact matching normalized observation if it carries the same source reference.
+        if payment["source_observation_id"]:
+            normalized_id = _normalize_source(connection, worker, payment["source_observation_id"])
+            connection.execute(
+                """insert into stage2_payment_observation_links(worker_id,payment_identity_id,normalized_observation_id,relationship,basis)
+                   values (%s,%s,%s,'REPRESENTS',%s) on conflict do nothing""",
+                (worker, canonical_id, normalized_id, Jsonb({"basis": "same_stage1_payment_claim", "claim_id": str(claim_id)})),
+            )
+        received = payment["reported_status"] == "REPORTED_RECEIVED" and payment["financial_class"] in {"WORK_INCOME", "OTHER_INCOME", "REIMBURSEMENT"}
+        if received:
+            receipts += int(payment["allocated"])
+        evidence_rows = _all(connection,
+            """select eo.id,eo.amount_paise,eo.payment_status,eo.transaction_reference,eo.discrepancies,eo.direction
+               from stage2_evidence_observations eo join evidence_links el on el.worker_id=eo.worker_id and el.id=eo.evidence_link_id
+               where eo.worker_id=%s and el.target_type='PAYMENT_CLAIM' and el.target_id=%s and el.claim_version=%s""",
+            (worker, claim_id, payment.get("version", 1))
+        )
+        matching_evidence = [e for e in evidence_rows if e["amount_paise"] == payment["amount_paise"] and e["payment_status"] == "SUCCESS" and e["direction"] == "IN"]
+        mismatched = [e for e in evidence_rows if e["amount_paise"] and e["amount_paise"] != payment["amount_paise"]]
+        pae = {"payment_occurrence": 1 if received else 0,
+               "attribution": 1 if received else 0,
+               "economic_purpose": 1 if payment["financial_class"] == "WORK_INCOME" else 0,
+               "support_status": "DECLARED_ONLY"}
+        if matching_evidence:
+            # User-supplied screenshots corroborate a claim only with limitations; not issuer verified.
+            pae.update(payment_occurrence=2, support_status="LIMITED_CORROBORATION")
+            connection.execute(
+                """update stage2_integrity_findings set status='RESOLVED',resolved_at=now()
+                   where worker_id=%s and aggregate_id=%s and aggregate_version=%s and reason_code='PAYMENT_SUPPORT_MISSING'
+                     and record_ids @> %s and status='OPEN'""",
+                (worker,work_id,work["version"],Jsonb([str(claim_id)])),
+            )
+            connection.execute(
+                """update income_inbox_actions set status='RESOLVED',updated_at=now()
+                   where worker_id=%s and related_type='PAYMENT_CLAIM' and related_id=%s
+                     and reason_code='PAYMENT_SUPPORT_MISSING' and status='OPEN'""",
+                (worker,claim_id),
+            )
+        if mismatched:
+            pae.update(support_status="CONFLICTED")
+            _finding(connection, worker, work_id, work["version"], "CONTRADICTION", "EVIDENCE_AMOUNT_MISMATCH",
+                     "The attached document shows a different amount from the worker's payment claim.",
+                     [str(claim_id), *[str(item["id"]) for item in mismatched]], ["OCR can misread amounts; review both values."])
+            _action(connection, worker, "PAYMENT_CLAIM", claim_id, work["version"], "REVIEW_EVIDENCE_MISMATCH",
+                    "EVIDENCE_AMOUNT_MISMATCH", "The attached document and recorded payment amount differ. Review both values; neither was changed.",
+                    ["Confirm worker claim", "Correct claim with revision", "Attach clearer evidence"])
+        elif not matching_evidence:
+            _finding(connection, worker, work_id, work["version"], "EVIDENCE_GAP", "PAYMENT_SUPPORT_MISSING",
+                     "This received amount is currently supported by the worker's declaration only.", [str(claim_id)],
+                     ["Cash declarations can be valid; missing digital evidence is not a negative finding."])
+            _action(connection, worker, "PAYMENT_CLAIM", claim_id, work["version"], "ADD_SUPPORTING_EVIDENCE",
+                    "PAYMENT_SUPPORT_MISSING", "This receipt is recorded. Optional supporting information may help explain its source.",
+                    ["Attach a receipt", "Request customer response", "Keep declaration as is"])
+        assessment_by_payment[str(claim_id)] = {"claim_id": str(claim_id), "payment_identity_id": str(canonical_id),
+            "amount_paise": int(payment["allocated"]), "claim_amount_paise": int(payment["amount_paise"]),
+            "method": payment["payment_method"], "status": payment["reported_status"], "financial_class": payment["financial_class"],
+            "allocated_paise": int(payment["allocated"]), "evidence_dimensions": pae,
+            "evidence_observations":[{"observation_id":str(e["id"]),"amount_paise":e["amount_paise"],"status":e["payment_status"],
+                "direction":e["direction"],"reference":e["transaction_reference"],"discrepancies":e["discrepancies"]} for e in evidence_rows],
+            "source_observation_id": str(payment["source_observation_id"]) if payment["source_observation_id"] else None}
+
+    expenses = _all(connection,
+        """select id,amount_paise,category,description,paid_at,version from expense_claims
+           where worker_id=%s and income_stream_id=%s order by paid_at nulls last,id""",
+        (worker, work["income_stream_id"]),
+    )
+    findings = _all(connection,
+        "select reason_code,category,explanation,record_ids,limitations from stage2_integrity_findings where worker_id=%s and aggregate_id=%s and aggregate_version=%s and status='OPEN' order by reason_code",
+        (worker, work_id, work["version"])
+    )
+    total_payments = sum(v["allocated_paise"] for v in assessment_by_payment.values() if v["status"] == "REPORTED_RECEIVED" and v["financial_class"] in {"WORK_INCOME","OTHER_INCOME","REIMBURSEMENT"})
+    if work["occupation_code"] == "DAIRY":
+        for line in lines:
+            if line["quantity"] is not None and line["unit_rate_paise"] is not None and line["agreed_amount_paise"] is not None:
+                calculated = int(Decimal(line["quantity"]) * line["unit_rate_paise"])
+                if calculated != line["agreed_amount_paise"]:
+                    _finding(connection, worker, work_id, work["version"], "CONTEXTUAL_ANOMALY", "DAIRY_QUANTITY_RATE_MISMATCH",
+                             "The declared quantity multiplied by its unit rate differs from the agreed line amount.",
+                             [str(line["id"])], ["Quality adjustments or other agreed changes may explain the difference."])
+                    _action(connection, worker, "LINE_ITEM", line["id"], work["version"], "REVIEW_QUANTITY_RATE",
+                            "DAIRY_QUANTITY_RATE_MISMATCH", "Review the quantity, rate and agreed amount for this supply.",
+                            ["Confirm values", "Add adjustment context", "Propose correction"])
+    platform_net = work["platform_net_settlement_paise"]
+    if platform_net is not None and total_payments > platform_net:
+        _finding(connection, worker, work_id, work["version"], "CONTRADICTION", "PLATFORM_RECEIPT_EXCEEDS_NET_SETTLEMENT",
+                 "Reported receipts exceed the platform's stated net settlement. Gross earnings are not added again.",
+                 [str(work_id), *assessment_by_payment.keys()],
+                 ["Check whether a receipt belongs to another job, includes a separate incentive, or reflects a claim error."])
+        _action(connection, worker, "WORK_EVENT", work_id, work["version"], "REVIEW_PLATFORM_SETTLEMENT",
+                "PLATFORM_RECEIPT_EXCEEDS_NET_SETTLEMENT", "The recorded receipts are greater than the stated net payout.",
+                ["Review settlement components", "Propose a correction", "Add context"])
+    findings = _all(connection,
+        "select reason_code,category,explanation,record_ids,limitations from stage2_integrity_findings where worker_id=%s and aggregate_id=%s and aggregate_version=%s and status='OPEN' order by reason_code",
+        (worker, work_id, work["version"]),
+    )
+    review_responses = _all(connection,
+        """select r.id,r.action_id,r.related_version,r.choice,r.note,r.created_at,a.related_type,a.related_id
+           from income_inbox_action_responses r
+           join income_inbox_actions a on a.worker_id=r.worker_id and a.id=r.action_id
+           where r.worker_id=%s and (
+             (a.related_type='WORK_EVENT' and a.related_id=%s) or
+             (a.related_type='PAYMENT_CLAIM' and a.related_id in
+               (select payment_claim_id from allocation_claims where worker_id=%s and work_event_id=%s))
+           ) order by r.created_at,r.id""",
+        (worker, work_id, worker, work_id),
+    )
+    supported = sum(v["allocated_paise"] for v in assessment_by_payment.values() if v["evidence_dimensions"]["support_status"] == "LIMITED_CORROBORATION")
+    snapshot = {
+        "snapshot_id": str(uuid4()), "schema_version": 1, "worker_id": str(worker), "aggregate_type": "WORK_EVENT",
+        "work_event_id": str(work_id), "aggregate_version": work["version"], "assessment_version": RUBRIC_VERSION,
+        "occupation": work["occupation_code"], "income_stream": work["label"], "work_date": _json(work["work_date"]),
+        "completion_status": work["completion_status"], "work_value_paise": work_value,
+        "platform_settlement": ({"base_earnings_paise":work["platform_base_earnings_paise"],
+            "incentives_paise":work["platform_incentives_paise"],"gross_earnings_paise":work["platform_gross_earnings_paise"],
+            "deductions_paise":work["platform_deductions_paise"],"net_settlement_paise":work["platform_net_settlement_paise"],
+            "counted_receipt_basis":"NET_SETTLEMENT_ONLY"} if work["platform_gross_earnings_paise"] is not None else None),
+        "reported_received_paise": total_payments, "outstanding_paise": max(work_value-total_payments,0) if work_value is not None else None,
+        "expenses_paise": None, "income_stream_expenses": [{"expense_claim_id":str(e["id"]),"amount_paise":e["amount_paise"],
+            "category":e["category"],"description":e["description"],"paid_at":_json(e["paid_at"]),"version":e["version"]} for e in expenses],
+        "expense_period_total_paise": None, "expense_period_note": "Expenses are exposed as separate claims; no assessment period was selected, so no misleading total is computed.",
+        "work_lines": [{"line_item_id":str(line["id"]),"description":line["description"],
+            "quantity":str(line["quantity"]) if line["quantity"] is not None else None,"unit":line["unit"],
+            "unit_rate_paise":line["unit_rate_paise"],"agreed_amount_paise":line["agreed_amount_paise"]} for line in lines],
+        "payment_claims": list(assessment_by_payment.values()),
+        "worker_review_responses": [{"response_id":str(r["id"]),"action_id":str(r["action_id"]),
+            "related_type":r["related_type"],"related_id":str(r["related_id"]),"related_version":r["related_version"],
+            "choice":r["choice"],"note":r["note"],"recorded_at":_json(r["created_at"])} for r in review_responses],
+        "canonical_payment_identity_caveat": "Each payment claim has a stable Stage 2 identity. Worker-reported references create candidate groupings only; equal amounts or dates never merge claims, and issuer-scoped corroboration is not yet connected.",
+        "evidence_coverage": {"unique_received_paise": total_payments, "strongly_supported_paise": 0,
+            "limited_support_paise": supported,
+            "declared_only_paise": max(total_payments-supported,0), "coverage_ratio": (supported/total_payments if total_payments else None)},
+        "findings": [{"reason_code":f["reason_code"],"category":f["category"],"explanation":f["explanation"],"record_ids":f["record_ids"],"limitations":f["limitations"]} for f in findings],
+        "assessment_status": "ASSESSED_WITH_LIMITATIONS" if total_payments else "DECLARED_OR_PENDING",
+        "limitations": ["Stage 2 deterministic assessment is not an income certification, fraud probability, credit score, or lender decision.",
+            "Worker declarations and user-supplied images are not independently issuer-verified."],
+    }
+    assessment_id = uuid4()
+    connection.execute(
+        """insert into stage2_assessments(worker_id,id,aggregate_type,aggregate_id,aggregate_version,schema_version,rubric_version,snapshot)
+           values (%s,%s,'WORK_EVENT',%s,%s,1,%s,%s) on conflict(worker_id,aggregate_type,aggregate_id,aggregate_version)
+           do update set snapshot=excluded.snapshot,created_at=now()""",
+        (worker, assessment_id, work_id, work["version"], RUBRIC_VERSION, Jsonb(snapshot)),
+    )
+    connection.execute(
+        """insert into stage2_relationships(worker_id,id,from_type,from_id,relationship,to_type,to_id,status,provenance)
+           values (%s,%s,'WORK_EVENT',%s,'HAS_ASSESSMENT','ASSESSMENT',%s,'DETERMINISTIC',%s) on conflict do nothing""",
+        (worker, uuid4(), work_id, assessment_id, Jsonb({"rubric": RUBRIC_VERSION})),
+    )
+    snapshot_event_id=uuid5(NAMESPACE_URL,f"kanakku:reconciliation:{worker}:{work_id}:{work['version']}")
+    connection.execute(
+        """insert into stage2_outbox_events(event_id,worker_id,event_type,schema_version,aggregate_type,aggregate_id,payload)
+           values (%s,%s,'financial.reconciliation.updated',1,'WORK_EVENT',%s,%s) on conflict(event_id) do nothing""",
+        (snapshot_event_id,worker,work_id,Jsonb({"worker_id":str(worker),"work_event_id":str(work_id),
+           "aggregate_version":work["version"],"assessment_schema_version":1,"rubric_version":RUBRIC_VERSION,
+           "snapshot_reference":{"aggregate_type":"WORK_EVENT","aggregate_id":str(work_id),"version":work["version"]}})),
+    )
+
+
+def _process_evidence(connection: Connection, files_root: Path, worker: UUID, payload: dict[str, Any]) -> None:
+    evidence_id = UUID(payload["evidence_id"])
+    link_id = UUID(payload["evidence_link_id"])
+    row = _one(connection,
+        """select e.fingerprint,e.file_name,l.target_type,l.target_id,l.claim_version
+           from evidence_items e join evidence_links l on l.worker_id=e.worker_id and l.evidence_id=e.id
+           where e.worker_id=%s and e.id=%s and l.id=%s""",
+        (worker, evidence_id, link_id),
+    )
+    if not row:
+        raise ValueError("EVIDENCE_LINK_NOT_FOUND")
+    raw = read_file(files_root, worker, row["fingerprint"])
+    lines = read_lines(raw)
+    parsed = parse_receipt(lines, today=datetime.now(UTC).date())
+    raw_text = "\n".join(x.text for x in lines)
+    observed_method = "UPI" if "upi" in raw_text.casefold() else (
+        "BANK" if any(term in raw_text.casefold() for term in ("imps", "neft", "rtgs", "bank")) or parsed.reference else None
+    )
+    payment = None
+    if row["target_type"] == "PAYMENT_CLAIM":
+        payment = _one(connection,
+            "select amount_paise,reported_status,payment_method,reference,version from payment_claims where worker_id=%s and id=%s",
+            (worker,row["target_id"]),
+        )
+    discrepancies: list[dict[str, Any]] = []
+    uncertainties: list[str] = []
+    if parsed.amount_paise is None: uncertainties.append("amount_unreadable_or_ambiguous")
+    if parsed.received is None: uncertainties.append("payment_direction_unclear")
+    if parsed.outcome == "UNKNOWN": uncertainties.append("payment_status_unclear")
+    if payment and parsed.amount_paise is not None and parsed.amount_paise != payment["amount_paise"]:
+        discrepancies.append({"field":"amount_paise","claim":payment["amount_paise"],"observation":parsed.amount_paise})
+    if payment and payment["reference"] and parsed.reference and parsed.reference != payment["reference"]:
+        discrepancies.append({"field":"transaction_reference","claim":payment["reference"],"observation":parsed.reference})
+    if payment and parsed.received is False:
+        discrepancies.append({"field":"payment_direction","claim":"IN","observation":"OUT"})
+    if payment and parsed.outcome in {"FAILED","PENDING"} and payment["reported_status"] == "REPORTED_RECEIVED":
+        discrepancies.append({"field":"payment_status","claim":payment["reported_status"],"observation":parsed.outcome})
+    normalized_id = uuid4()
+    connection.execute(
+        """insert into stage2_normalized_observations(worker_id,id,evidence_id,source_provider,source_type,environment,
+            source_reference,issuer_context,authentication_status,amount_paise,currency,direction,settlement_status,
+            occurred_at,captured_at,worker_beneficiary,purpose,reference_namespace,payload,limitations)
+           values (%s,%s,%s,'RapidOCR','OCR','USER_SUPPLIED',%s,%s,'UNAUTHENTICATED',%s,'INR',%s,%s,%s,now(),%s,'payment evidence',%s,%s,%s) on conflict(worker_id,evidence_id) do nothing""",
+        (worker,normalized_id,evidence_id,parsed.reference,row["file_name"],parsed.amount_paise,
+         "IN" if parsed.received else None,parsed.outcome,parsed.paid_on,parsed.received,
+         parsed.reference,Jsonb({"payer":parsed.payer,"payee":parsed.payee,"method":observed_method}),
+         Jsonb(["User-supplied document; OCR observation and content hash do not establish issuer authenticity."])),
+    )
+    connection.execute(
+        """insert into stage2_evidence_observations(worker_id,id,evidence_id,evidence_link_id,claim_type,claim_id,claim_version,
+           engine,engine_version,raw_text,amount_paise,direction,payment_method,payment_status,transaction_reference,
+           observed_payer,observed_payee,occurred_at,uncertainty,discrepancies)
+           values (%s,%s,%s,%s,%s,%s,%s,'RapidOCR',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+           on conflict(worker_id,evidence_link_id,engine_version) do update set raw_text=excluded.raw_text,
+           amount_paise=excluded.amount_paise,payment_status=excluded.payment_status,discrepancies=excluded.discrepancies""",
+        (worker,uuid4(),evidence_id,link_id,row["target_type"],row["target_id"],row["claim_version"],_ENGINE_VERSION,
+         raw_text[:10000],parsed.amount_paise,"IN" if parsed.received else None,
+         observed_method,parsed.outcome,parsed.reference,parsed.payer,parsed.payee,
+         datetime.combine(parsed.paid_on,datetime.min.time(),tzinfo=UTC) if parsed.paid_on else None,
+         Jsonb(uncertainties),Jsonb(discrepancies)),
+    )
+    connection.execute(
+        """insert into stage2_relationships(worker_id,id,from_type,from_id,relationship,to_type,to_id,status,provenance)
+           values (%s,%s,'EVIDENCE',%s,'SUPPORTS','CLAIM',%s,%s,%s) on conflict do nothing""",
+        (worker,uuid4(),evidence_id,row["target_id"],"CONTRADICTS" if discrepancies else "POTENTIAL_SUPPORT",
+         Jsonb({"engine":_ENGINE_VERSION,"observed_amount_paise":parsed.amount_paise,"not_authenticity_verified":True})),
+    )
+    if discrepancies:
+        _action(connection,worker,row["target_type"],row["target_id"],row["claim_version"],"REVIEW_EVIDENCE_MISMATCH",
+                "EVIDENCE_OBSERVATION_MISMATCH","The document reading conflicts with the saved claim. Both values are preserved for review.",
+                ["Confirm existing claim", "Correct with a new revision", "Upload clearer evidence"])
+
+
+def _process_response(connection: Connection,event:dict[str,Any])->None:
+    payload=event["payload"]
+    response=_one(connection,
+        "select response,answers,request_id from confirmation_responses where worker_id=%s and id=%s",
+        (event["worker_id"],UUID(payload["responseId"])),
+    )
+    if not response: raise ValueError("CUSTOMER_RESPONSE_NOT_FOUND")
+    connection.execute(
+        """insert into stage2_relationships(worker_id,id,from_type,from_id,relationship,to_type,to_id,status,provenance)
+           values (%s,%s,'COUNTERPARTY_RESPONSE',%s,%s,'WORK_EVENT',%s,'CUSTOMER_ASSERTED',%s) on conflict do nothing""",
+        (event["worker_id"],uuid4(),UUID(payload["responseId"]),"CONTRADICTS" if response["response"] in {"DISPUTED","NOT_PAID","NOT_COMPLETED"} else "ASSERTS",
+         UUID(payload["targetId"]),Jsonb({"auth_level":"SCOPED_ANONYMOUS_LINK","claim_version":payload.get("claimVersion"),"not_independent_payment_proof":True,"answers":response["answers"]})),
+    )
+    if response["response"] in {"DISPUTED","NOT_PAID","NOT_COMPLETED"}:
+        _finding(connection,event["worker_id"],UUID(payload["targetId"]),int(payload.get("claimVersion",1)),"CONTRADICTION","CUSTOMER_DISPUTE",
+                 "A customer response disputes part of the worker's claim. The original claim remains unchanged.",[str(payload["responseId"])],
+                 ["A scoped link response is a customer assertion, not issuer-verified payment evidence."])
+        _action(connection,event["worker_id"],"WORK_EVENT",UUID(payload["targetId"]),int(payload.get("claimVersion",1)),"REVIEW_CUSTOMER_DISPUTE","CUSTOMER_DISPUTE",
+                "A customer disagreed with this record. Review the response and add a correction or supporting context.",
+                ["Review response", "Propose correction", "Add clarification"])
+
+
+def _normalize_import(connection:Connection,event:dict[str,Any])->None:
+    worker=event["worker_id"]
+    source_id=UUID(event["payload"]["source_observation_id"])
+    normalized=_normalize_source(connection,worker,source_id)
+    row=connection.execute("select parsed_candidate from source_observations where worker_id=%s and id=%s",(worker,source_id)).fetchone()
+    candidate=row[0] if row and isinstance(row[0],dict) else {}
+    # Imported rows stay unclassified. A source-scoped reference can only create a candidate.
+    reference=candidate.get("reference") if isinstance(candidate,dict) else None
+    connection.execute(
+        """insert into income_inbox_actions(worker_id,id,source_stage,related_type,related_id,related_version,
+           action_type,reason_code,explanation,resolutions)
+           values (%s,%s,'STAGE1','SOURCE_OBSERVATION',%s,1,'CLASSIFY_IMPORTED_MOVEMENT','IMPORT_NEEDS_REVIEW',
+           'Imported movement is an observation only. Confirm its purpose before treating it as income.',%s) on conflict do nothing""",
+        (worker,uuid4(),source_id,Jsonb(["Classify as business receipt", "Personal or own-account movement", "Keep unclassified"])),
+    )
+    if reference and normalized:
+        matches=connection.execute("""select id from stage2_normalized_observations
+            where worker_id=%s and source_reference=%s and id<>%s
+              and amount_paise is not distinct from %s and direction is not distinct from %s""",
+            (worker,reference,normalized,candidate.get("amount_paise"),candidate.get("direction"))).fetchall()
+        if matches:
+            # Candidate relationship, never merge from reference alone across source namespaces.
+            _finding(connection,worker,source_id,1,"CONTEXTUAL_ANOMALY","IMPORT_REFERENCE_MATCH_CANDIDATE",
+                     "An imported reference resembles another observation. A reviewer must confirm whether these describe one movement.",[str(source_id),*[str(x[0]) for x in matches]],
+                     ["References from unrelated providers may collide; no records were merged."])
+
+
+def _reconcile_simple_claim(connection: Connection, event: dict[str, Any]) -> None:
+    worker=event["worker_id"]
+    payload=event["payload"]
+    target_type=event["aggregate_type"]
+    target_id=event["aggregate_id"]
+    source_id=UUID(payload["source_observation_id"])
+    normalized_id=_normalize_source(connection,worker,source_id)
+    if target_type=="EXPENSE_CLAIM":
+        row=connection.execute("select amount_paise,category,description,income_stream_id,version from expense_claims where worker_id=%s and id=%s",(worker,target_id)).fetchone()
+        if not row: raise ValueError("EXPENSE_CLAIM_NOT_FOUND")
+        amount,category,description,stream_id,version=row
+        direction="OUT"
+        classification="BUSINESS_EXPENSE"
+    elif target_type=="MOVEMENT":
+        row=connection.execute("select direction,amount_paise,category,description from money_movements where worker_id=%s and id=%s",(worker,target_id)).fetchone()
+        if not row: raise ValueError("MONEY_MOVEMENT_NOT_FOUND")
+        direction,amount,category,description=row
+        version=int(payload.get("claim_version",1));stream_id=None
+        classification=category
+        if category in {"UNKNOWN","PERSONAL_TRANSFER","OWN_TRANSFER","CASH_DEPOSIT","CASH_WITHDRAWAL","LOAN","COLLECTED_FOR_OTHER"}:
+            _action(connection,worker,"MOVEMENT",target_id,version,"CLASSIFY_NON_INCOME_MOVEMENT","MOVEMENT_PURPOSE_REVIEW",
+                    "This money movement is recorded separately and is not counted as work income. Confirm its purpose if known.",
+                    ["Keep as non-income movement","Add context","Keep unclassified"])
+    else:
+        raise ValueError("UNSUPPORTED_FINANCIAL_AGGREGATE")
+    snapshot={"snapshot_id":str(uuid4()),"schema_version":1,"aggregate_type":target_type,"aggregate_id":str(target_id),
+        "aggregate_version":version,"assessment_version":RUBRIC_VERSION,"worker_id":str(worker),"amount_paise":int(amount),
+        "classification":classification,"direction":direction,"description":description,"income_stream_id":str(stream_id) if stream_id else None,
+        "source_observation_id":str(source_id),"normalized_observation_id":str(normalized_id),
+        "income_recognition":"NOT_ADDED_TO_EARNED_INCOME_TOTAL","limitations":["Stage 1 classification remains a reported claim; assessment does not independently verify it."]}
+    connection.execute(
+        """insert into stage2_assessments(worker_id,id,aggregate_type,aggregate_id,aggregate_version,schema_version,rubric_version,snapshot)
+           values (%s,%s,%s,%s,%s,1,%s,%s) on conflict(worker_id,aggregate_type,aggregate_id,aggregate_version)
+           do update set snapshot=excluded.snapshot,created_at=now()""",
+        (worker,uuid4(),target_type,target_id,version,RUBRIC_VERSION,Jsonb(snapshot)),
+    )
+
+
+def propose_cash_origin(connection: Connection, worker: UUID, body: dict[str, Any]) -> dict[str, Any]:
+    deposit_id=UUID(str(body["deposit_movement_id"]))
+    request_id=UUID(str(body["client_request_id"]))
+    allocations=body["allocations"]
+    if not allocations or len(allocations)>50:
+        raise ValueError("Provide between 1 and 50 cash receipt allocations")
+    normalized=[]
+    for item in allocations:
+        payment_id=UUID(str(item["payment_claim_id"]))
+        amount=int(item["amount_paise"])
+        if amount<=0: raise ValueError("Cash origin allocations must be positive")
+        normalized.append((payment_id,amount))
+    merged:dict[UUID,int]={}
+    for payment_id,amount in normalized: merged[payment_id]=merged.get(payment_id,0)+amount
+    digest=hashlib.sha256(json.dumps({"deposit":str(deposit_id),"allocations":[(str(k),v) for k,v in sorted(merged.items(),key=lambda x:str(x[0]))]},separators=(",",":"),sort_keys=True).encode()).hexdigest()
+    proposal_id=uuid4(); event_id=uuid4()
+    with connection.transaction():
+        connection.execute("select id from workers where id=%s for update",(worker,))
+        existing=connection.execute("select id,request_hash from stage2_cash_origin_proposals where worker_id=%s and client_request_id=%s",(worker,request_id)).fetchone()
+        if existing:
+            if existing[1]!=digest: raise ValueError("This request ID was already used for a different cash origin proposal")
+            proposal_id=existing[0]
+            rows=connection.execute("select source_payment_claim_id,amount_paise from stage2_cash_origin_allocations where worker_id=%s and proposal_id=%s order by id",(worker,proposal_id)).fetchall()
+            return {"proposal_id":str(proposal_id),"status":"PROPOSED","allocations":[{"payment_claim_id":str(r[0]),"amount_paise":r[1]} for r in rows]}
+        deposit=connection.execute("select amount_paise,direction,category from money_movements where worker_id=%s and id=%s",(worker,deposit_id)).fetchone()
+        if not deposit or deposit[1]!="IN" or deposit[2]!="CASH_DEPOSIT": raise ValueError("Target must be an incoming cash deposit owned by this worker")
+        prior=(connection.execute("select coalesce(sum(a.amount_paise),0) from stage2_cash_origin_allocations a join stage2_cash_origin_proposals p on p.worker_id=a.worker_id and p.id=a.proposal_id where a.worker_id=%s and p.deposit_movement_id=%s and a.status<>'REJECTED'",(worker,deposit_id)).fetchone()[0])
+        if sum(merged.values())+prior>deposit[0]: raise ValueError("Proposed cash origins exceed the deposit amount")
+        for payment_id,amount in merged.items():
+            payment=connection.execute("select amount_paise,payment_method,reported_status,financial_class from payment_claims where worker_id=%s and id=%s",(worker,payment_id)).fetchone()
+            if not payment or payment[1]!="CASH" or payment[2]!="REPORTED_RECEIVED" or payment[3]!="WORK_INCOME":
+                raise ValueError("Only received cash work-income claims can be proposed as deposit origins")
+            allocated=connection.execute("select coalesce(sum(amount_paise),0) from stage2_cash_origin_allocations where worker_id=%s and source_payment_claim_id=%s and status<>'REJECTED'",(worker,payment_id)).fetchone()[0]
+            if allocated+amount>payment[0]: raise ValueError("A cash receipt portion cannot be allocated more than once")
+        connection.execute("insert into stage2_cash_origin_proposals(worker_id,id,deposit_movement_id,client_request_id,request_hash,created_by) values (%s,%s,%s,%s,%s,%s)",(worker,proposal_id,deposit_id,request_id,digest,worker))
+        for payment_id,amount in merged.items():
+            connection.execute("insert into stage2_cash_origin_allocations(worker_id,id,proposal_id,source_payment_claim_id,amount_paise) values (%s,%s,%s,%s,%s)",(worker,uuid4(),proposal_id,payment_id,amount))
+        payload={"worker_id":str(worker),"proposal_id":str(proposal_id),"deposit_movement_id":str(deposit_id),"allocations":[{"payment_claim_id":str(k),"amount_paise":v} for k,v in merged.items()],"relationship_status":"WORKER_PROPOSED"}
+        connection.execute("insert into stage2_outbox_events(event_id,worker_id,event_type,schema_version,aggregate_type,aggregate_id,payload) values (%s,%s,'cash.origin.proposed',1,'CASH_ORIGIN_PROPOSAL',%s,%s)",(event_id,worker,proposal_id,Jsonb(payload)))
+    return {"proposal_id":str(proposal_id),"status":"PROPOSED","allocations":[{"payment_claim_id":str(k),"amount_paise":v} for k,v in merged.items()],"outbox_event_id":str(event_id)}
+
+
+def _process_cash_origin(connection:Connection,event:dict[str,Any])->None:
+    payload=event["payload"];worker=event["worker_id"]
+    for item in payload.get("allocations",[]):
+        connection.execute(
+            """insert into stage2_relationships(worker_id,id,from_type,from_id,relationship,to_type,to_id,status,provenance)
+               values (%s,%s,'MONEY_MOVEMENT',%s,'PROPOSED_ORIGIN_OF','PAYMENT_CLAIM',%s,'WORKER_PROPOSED',%s) on conflict do nothing""",
+            (worker,uuid4(),UUID(payload["deposit_movement_id"]),UUID(item["payment_claim_id"]),Jsonb({"proposal_id":payload["proposal_id"],"amount_paise":item["amount_paise"],"not_independent_proof":True})),
+        )
+
+
+def _reconcile_aggregate(connection:Connection,worker:UUID,aggregate_type:str,aggregate_id:UUID)->None:
+    if aggregate_type == "WORK_EVENT":
+        # Use latest relevant event-shaped payload as the aggregate version source.
+        row=connection.execute("select id from work_events where worker_id=%s and id=%s",(worker,aggregate_id)).fetchone()
+        if row:
+            fake={"worker_id":worker,"aggregate_id":aggregate_id,"event_type":"financial.claim.committed"}
+            _reconcile_work(connection,Path("."),fake)
+
+
+def _reconcile_evidence_target(connection:Connection,worker:UUID,payload:dict[str,Any])->None:
+    target_type=payload["target_type"]
+    target_id=UUID(payload["target_id"])
+    if target_type=="WORK_EVENT":
+        work_id=target_id
+    elif target_type=="LINE_ITEM":
+        row=connection.execute("select work_event_id from work_line_items where worker_id=%s and id=%s",(worker,target_id)).fetchone()
+        work_id=row[0] if row else None
+    elif target_type=="PAYMENT_CLAIM":
+        row=connection.execute("select work_event_id from allocation_claims where worker_id=%s and payment_claim_id=%s order by work_event_id limit 1",(worker,target_id)).fetchone()
+        work_id=row[0] if row else None
+    else:
+        work_id=None
+    if work_id:
+        _reconcile_aggregate(connection,worker,"WORK_EVENT",work_id)
+
+
+def _finding(connection:Connection,worker:UUID,aggregate_id:UUID,version:int,category:str,code:str,explanation:str,ids:list[str],limitations:list[str])->None:
+    connection.execute(
+        """insert into stage2_integrity_findings(worker_id,id,aggregate_type,aggregate_id,aggregate_version,category,reason_code,explanation,record_ids,limitations)
+           values (%s,%s,'WORK_EVENT',%s,%s,%s,%s,%s,%s,%s) on conflict do nothing""",
+        (worker,uuid4(),aggregate_id,version,category,code,explanation,Jsonb(ids),Jsonb(limitations)),
+    )
+
+
+def _action(connection:Connection,worker:UUID,related_type:str,related_id:UUID,version:int,action_type:str,reason:str,explanation:str,resolutions:list[str])->None:
+    connection.execute(
+        """insert into income_inbox_actions(worker_id,id,source_stage,related_type,related_id,related_version,action_type,reason_code,explanation,resolutions)
+           values (%s,%s,'STAGE2',%s,%s,%s,%s,%s,%s,%s) on conflict do nothing""",
+        (worker,uuid4(),related_type,related_id,version,action_type,reason,explanation,Jsonb(resolutions)),
+    )
+
+
+def latest_snapshot(connection:Connection,worker:UUID,work_id:UUID)->dict[str,Any]|None:
+    row=connection.execute("""select snapshot from stage2_assessments where worker_id=%s and aggregate_type='WORK_EVENT'
+        and aggregate_id=%s order by aggregate_version desc,created_at desc limit 1""",(worker,work_id)).fetchone()
+    return row[0] if row else None
+
+
+def list_inbox(connection:Connection,worker:UUID)->list[dict[str,Any]]:
+    rows=_all(connection,"""select id,source_stage,related_type,related_id,related_version,action_type,reason_code,explanation,resolutions,status,created_at
+       from income_inbox_actions where worker_id=%s and status in ('OPEN','IN_PROGRESS') order by created_at desc limit 200""",
+        (worker,))
+    return [{k:_json(v) for k,v in row.items()} for row in rows]
+
+
+def answer_inbox_action(connection:Connection,worker:UUID,action_id:UUID,request_id:UUID,choice:str,note:str|None,version:int)->dict[str,Any]:
+    allowed={"KEEP_DECLARATION","ADD_EVIDENCE","PROPOSE_CORRECTION","REQUEST_HELP"}
+    if choice not in allowed: raise ValueError("Unsupported action resolution")
+    with connection.transaction():
+        existing=connection.execute("select action_id,choice,note from income_inbox_action_responses where worker_id=%s and client_request_id=%s",(worker,request_id)).fetchone()
+        if existing:
+            if existing[0]!=action_id or existing[1]!=choice or existing[2]!=note: raise ValueError("This response request ID was already used for different information")
+            return {"action_id":str(action_id),"status":"RECORDED","idempotent":True}
+        action=connection.execute("select related_version,status,related_type,related_id from income_inbox_actions where worker_id=%s and id=%s for update",(worker,action_id)).fetchone()
+        if not action: raise ValueError("Inbox action was not found")
+        if action[0]!=version: raise ValueError("Action version has changed; refresh before responding")
+        if action[1] not in {"OPEN","IN_PROGRESS"}: raise ValueError("Inbox action is already closed")
+        response_id=uuid4()
+        connection.execute("insert into income_inbox_action_responses(worker_id,id,action_id,client_request_id,related_version,choice,note) values (%s,%s,%s,%s,%s,%s,%s)",(worker,response_id,action_id,request_id,version,choice,(note or "")[:500] or None))
+        new_status="RESOLVED" if choice=="KEEP_DECLARATION" else "IN_PROGRESS"
+        connection.execute("update income_inbox_actions set status=%s,updated_at=now() where worker_id=%s and id=%s",(new_status,worker,action_id))
+        work_id = None
+        if action[2] == "WORK_EVENT":
+            work_id = action[3]
+        elif action[2] == "PAYMENT_CLAIM":
+            row = connection.execute("select work_event_id from allocation_claims where worker_id=%s and payment_claim_id=%s order by work_event_id limit 1",(worker,action[3])).fetchone()
+            work_id = row[0] if row else None
+        if work_id:
+            _reconcile_aggregate(connection,worker,"WORK_EVENT",work_id)
+            snapshot = latest_snapshot(connection,worker,work_id) or {}
+            update_id = uuid5(NAMESPACE_URL,f"kanakku:worker-review:{worker}:{request_id}")
+            connection.execute(
+                """insert into stage2_outbox_events(event_id,worker_id,event_type,schema_version,aggregate_type,aggregate_id,payload)
+                   values (%s,%s,'financial.reconciliation.updated',1,'WORK_EVENT',%s,%s) on conflict(event_id) do nothing""",
+                (update_id,worker,work_id,Jsonb({"worker_id":str(worker),"work_event_id":str(work_id),
+                    "aggregate_version":snapshot.get("aggregate_version"),"snapshot_id":snapshot.get("snapshot_id"),
+                    "schema_version":snapshot.get("schema_version",1),"trigger":"worker_inbox_response",
+                    "response_id":str(response_id),"action_id":str(action_id)})),
+            )
+    return {"action_id":str(action_id),"response_id":str(response_id),"status":new_status,"claim_changed":False}
+
+
+def list_outbox_status(connection:Connection,worker:UUID)->list[dict[str,Any]]:
+    rows=connection.execute("""select event_id,event_type,aggregate_type,aggregate_id,schema_version,status,attempts,created_at,delivered_at,last_error_code
+        from stage2_outbox_events where worker_id=%s order by created_at desc limit 100""",(worker,)).fetchall()
+    return [{"event_id":str(r[0]),"event_type":r[1],"aggregate_type":r[2],"aggregate_id":str(r[3]),"schema_version":r[4],"status":r[5],"attempts":r[6],"created_at":_json(r[7]),"delivered_at":_json(r[8]),"last_error_code":r[9]} for r in rows]
+
+
+def list_relationships(connection:Connection,worker:UUID,aggregate_id:UUID)->list[dict[str,Any]]:
+    rows=connection.execute("""select from_type,from_id,relationship,to_type,to_id,status,provenance,created_at
+        from stage2_relationships where worker_id=%s and (from_id=%s or to_id=%s) order by created_at,id""",(worker,aggregate_id,aggregate_id)).fetchall()
+    return [{"from_type":r[0],"from_id":str(r[1]),"relationship":r[2],"to_type":r[3],"to_id":str(r[4]),"status":r[5],"provenance":r[6],"created_at":_json(r[7])} for r in rows]
+
+
+def list_graph_work(connection: Connection, worker: UUID) -> list[dict[str, Any]]:
+    """List only assessed work belonging to the authenticated worker."""
+    rows = connection.execute(
+        """select distinct on (a.aggregate_id) a.aggregate_id,a.snapshot
+           from stage2_assessments a
+           join work_events w on w.worker_id=a.worker_id and w.id=a.aggregate_id
+           where a.worker_id=%s and a.aggregate_type='WORK_EVENT'
+           order by a.aggregate_id,a.aggregate_version desc,a.created_at desc""",
+        (worker,),
+    ).fetchall()
+    result = []
+    for aggregate_id, snapshot in rows:
+        result.append({
+            "work_event_id": str(aggregate_id),
+            "occupation": snapshot.get("occupation"),
+            "work_date": _json(snapshot.get("work_date")),
+            "work_value_paise": snapshot.get("work_value_paise"),
+            "reported_received_paise": snapshot.get("reported_received_paise"),
+            "assessment_status": snapshot.get("assessment_status"),
+            "aggregate_version": snapshot.get("aggregate_version"),
+        })
+    return result
+
+
+def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[str, Any] | None:
+    """Build a review graph from persisted Stage 1 claims and Stage 2 records."""
+    row = connection.execute(
+        """select a.snapshot,w.income_stream_id,i.occupation_code,i.label,w.counterparty_id,c.display_name
+           from stage2_assessments a
+           join work_events w on w.worker_id=a.worker_id and w.id=a.aggregate_id
+           join income_streams i on i.worker_id=w.worker_id and i.id=w.income_stream_id
+           left join counterparties c on c.worker_id=w.worker_id and c.id=w.counterparty_id
+           where a.worker_id=%s and a.aggregate_type='WORK_EVENT' and a.aggregate_id=%s
+           order by a.aggregate_version desc,a.created_at desc limit 1""",
+        (worker, work_id),
+    ).fetchone()
+    if row is None:
+        return None
+    snapshot, stream_id, occupation_code, stream_label, work_counterparty_id, work_counterparty_name = row
+    nodes: dict[str, dict[str, Any]] = {}
+    edges: list[dict[str, Any]] = []
+
+    def add_node(node_id: str, node_type: str, label: str, detail: str | None = None, status: str | None = None) -> None:
+        nodes[node_id] = {"id": node_id, "type": node_type, "label": label, "detail": detail, "status": status}
+
+    add_node(str(work_id), "WORK_EVENT", f"{snapshot.get('occupation') or 'Work'} activity",
+             f"Work value: {snapshot.get('work_value_paise') if snapshot.get('work_value_paise') is not None else 'unknown'} paise",
+             snapshot.get("completion_status"))
+    occupation_id = f"occupation:{occupation_code}"
+    stream_node_id = f"income-stream:{stream_id}"
+    add_node(occupation_id, "OCCUPATION", str(occupation_code).replace("_", " "), "Occupation template for this income stream", "CONFIGURED")
+    add_node(stream_node_id, "INCOME_STREAM", stream_label, "Worker-configured income stream", "ACTIVE")
+    edges.append({"from_id": str(work_id), "relationship": "RECORDED_UNDER", "to_id": stream_node_id,
+                  "status": "PERSISTED", "explanation": "The work event belongs to this worker income stream."})
+    edges.append({"from_id": stream_node_id, "relationship": "USES_OCCUPATION", "to_id": occupation_id,
+                  "status": "CONFIGURED", "explanation": "The income stream uses this occupation template."})
+    if work_counterparty_id:
+        payer_id = str(work_counterparty_id)
+        add_node(payer_id, "COUNTERPARTY", work_counterparty_name or "Payer", "Saved counterparty on the work event", "WORKER_RECORDED")
+        edges.append({"from_id": payer_id, "relationship": "ASSOCIATED_WITH", "to_id": str(work_id),
+                      "status": "WORKER_REPORTED", "explanation": "The worker associated this payer with the work record."})
+    payment_ids = [UUID(str(p["claim_id"])) for p in snapshot.get("payment_claims", [])]
+    payment_parties = connection.execute(
+        """select p.id,p.counterparty_id,c.display_name from payment_claims p
+           left join counterparties c on c.worker_id=p.worker_id and c.id=p.counterparty_id
+           where p.worker_id=%s and p.id=any(%s)""",
+        (worker, payment_ids),
+    ).fetchall() if payment_ids else []
+    party_by_payment = {str(p[0]): (str(p[1]) if p[1] else None, p[2]) for p in payment_parties}
+    for payment in snapshot.get("payment_claims", []):
+        payment_id = str(payment["claim_id"])
+        amount = payment.get("claim_amount_paise")
+        add_node(payment_id, "PAYMENT_CLAIM", f"Reported payment · {amount if amount is not None else 'unknown'} paise",
+                 f"{payment.get('method') or 'method unknown'} · {payment.get('status') or 'status unknown'}",
+                 payment.get("status"))
+        edges.append({"from_id": str(work_id), "relationship": "ALLOCATED_PAYMENT", "to_id": payment_id,
+                      "status": "STAGE1_CLAIM", "explanation": "This worker-reported payment is allocated to the work record."})
+        payer_id, payer_name = party_by_payment.get(payment_id, (None, None))
+        if payer_id:
+            add_node(payer_id, "COUNTERPARTY", payer_name or "Payer", "Saved payment counterparty", "WORKER_RECORDED")
+            edges.append({"from_id": payer_id, "relationship": "REPORTED_PAYER", "to_id": payment_id,
+                          "status": "WORKER_REPORTED", "explanation": "Payer identity is a worker-supplied association."})
+        source_id = payment.get("source_observation_id")
+        if source_id:
+            source_id = str(source_id)
+            add_node(source_id, "SOURCE_OBSERVATION", "Capture source", "Original Stage 1 source observation", "USER_REPORTED")
+            edges.append({"from_id": source_id, "relationship": "ASSERTS", "to_id": payment_id,
+                          "status": "DECLARED", "explanation": "The source observation records the worker's original statement."})
+        for observation in payment.get("evidence_observations", []):
+            evidence_id = str(observation["observation_id"])
+            discrepant = bool(observation.get("discrepancies")) or (
+                observation.get("amount_paise") is not None and amount is not None and observation["amount_paise"] != amount
+            )
+            add_node(evidence_id, "EVIDENCE_OBSERVATION", "Document observation",
+                     f"OCR amount: {observation.get('amount_paise') if observation.get('amount_paise') is not None else 'unknown'} paise · {observation.get('status') or 'status unknown'}",
+                     "CONFLICT" if discrepant else "OBSERVED")
+            edges.append({"from_id": evidence_id, "relationship": "CONTRADICTS" if discrepant else "SUPPORTS",
+                          "to_id": payment_id, "status": "OCR_OBSERVATION",
+                          "explanation": "OCR observations preserve document text; they do not establish issuer authenticity."})
+
+    for finding in snapshot.get("findings", []):
+        finding_id = f"finding:{finding.get('reason_code')}"
+        add_node(finding_id, "INTEGRITY_FINDING", str(finding.get("reason_code", "Finding")).replace("_", " "),
+                 finding.get("explanation"), finding.get("category"))
+        edges.append({"from_id": str(work_id), "relationship": "HAS_FINDING", "to_id": finding_id,
+                      "status": finding.get("category"), "explanation": finding.get("explanation")})
+
+    for response in snapshot.get("worker_review_responses", []):
+        response_id = str(response["response_id"])
+        add_node(response_id, "WORKER_RESPONSE", response.get("choice", "Worker response").replace("_", " "),
+                 response.get("note"), "RECORDED")
+        edges.append({"from_id": response_id, "relationship": "RESPONDS_TO", "to_id": str(response["related_id"]),
+                      "status": "WORKER_ASSERTION", "explanation": "The worker response is retained separately from the original claim."})
+
+    for relation in list_relationships(connection, worker, work_id):
+        if relation["from_type"] == "SOURCE_OBSERVATION" and relation["to_type"] == "WORK_EVENT":
+            source_id = relation["from_id"]
+            add_node(source_id, "SOURCE_OBSERVATION", "Work capture source", "Persisted source relationship", relation["status"])
+            edges.append({"from_id": source_id, "relationship": relation["relationship"], "to_id": relation["to_id"],
+                          "status": relation["status"], "explanation": "Persisted relationship from the Stage 2 consumer."})
+
+    return {
+        "schema_version": 1,
+        "work_event_id": str(work_id),
+        "aggregate_version": snapshot.get("aggregate_version"),
+        "assessment_status": snapshot.get("assessment_status"),
+        "nodes": list(nodes.values()),
+        "edges": edges,
+        "limitations": snapshot.get("limitations", []),
+    }
+
+
+def process_worker_once(pool:ConnectionPool,files_root:Path)->bool:
+    with pool.connection() as connection:
+        connection.autocommit=True
+        result=process_one(connection,files_root)
+        connection.autocommit=False
+        return result

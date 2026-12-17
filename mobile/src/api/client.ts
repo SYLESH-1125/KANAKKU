@@ -1,0 +1,60 @@
+import { apiBaseUrl } from './base-url';
+
+/** Any request that did not work. OFFLINE means the server was never reached. */
+export class ApiError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status = 0
+  ) {
+    super(code);
+  }
+}
+
+type Options = {
+  method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  token?: string;
+  /** Sent as JSON. */
+  json?: unknown;
+  /** Sent as it is. */
+  bytes?: Uint8Array<ArrayBuffer>;
+  timeoutMs?: number;
+};
+
+async function send(path: string, options: Options): Promise<Response> {
+  const { method = 'GET', token, json, bytes, timeoutMs = 20_000 } = options;
+  const timer = new AbortController();
+  const timeout = setTimeout(() => timer.abort(), timeoutMs);
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl()}${path}`, {
+      method,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(bytes ? { 'Content-Type': 'application/octet-stream' } : {}),
+      },
+      body: json !== undefined ? JSON.stringify(json) : bytes,
+      signal: timer.signal,
+    });
+  } catch {
+    throw new ApiError('OFFLINE');
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (response.ok) return response;
+  const body = await response.json().catch(() => null);
+  const code: unknown = body?.error?.code;
+  // The development address answers for a server that is switched off.
+  if (code === 'SERVER_OFFLINE') throw new ApiError('OFFLINE');
+  throw new ApiError(typeof code === 'string' ? code : 'SERVER', response.status);
+}
+
+export async function request<T>(path: string, options: Options = {}): Promise<T> {
+  const response = await send(path, options);
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+export async function download(path: string, token: string): Promise<Uint8Array<ArrayBuffer>> {
+  const response = await send(path, { token, timeoutMs: 60_000 });
+  return new Uint8Array(await response.arrayBuffer());
+}

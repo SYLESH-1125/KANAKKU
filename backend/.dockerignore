@@ -1,0 +1,11 @@
+# Secrets and local data never go into the image.
+.env
+.env.*
+!.env.example
+.venv
+var
+tests
+sample_data
+**/__pycache__
+.ruff_cache
+.pytest_cache

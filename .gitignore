@@ -1,0 +1,25 @@
+# Local environments, model caches, and generated dependencies
+.tools/
+.uv-cache/
+**/node_modules/
+**/.venv/
+**/venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.expo/
+**/dist/
+**/build/
+**/var/
+**/uploads/
+
+# Secrets and local configuration
+.env
+.env.*
+!**/.env.example
+
+# Local editor and operating-system files
+.DS_Store
+Thumbs.db
+*.swp
