@@ -14,13 +14,14 @@ flowchart LR
   D --> F[Private filesystem evidence store]
   D --> O[(Transactional Stage 2 outbox)]
   A -->|Rules first| R[Deterministic parser + exact aliases]
-  R -->|optional unresolved candidate| Q[Ollama Qwen · loopback; not installed]
+  R -->|optional unresolved candidate| Q[Ollama Gemma E4B · loopback]
+  Q -. provider-failure fallback .-> Q2[Ollama Qwen 3.5 4B · loopback]
   Q -. optional, disabled by default .-> G[Groq API · external, policy gated]
   C[Customer browser] -->|scoped one-use link| A
   O -. future consumer .-> S2[Stage 2 assessment · not implemented]
 ```
 
-Existing components: mobile shell/auth/local DB/sync, FastAPI account service, PostgreSQL/private development DB, RapidOCR/file store, legacy activity screens. New Stage 1 components: financial claims migrations/service/routes, expenses/movements, scoped confirmation links/status, outbox writes, demo marker/seeder and Stage 1 capture screens. Local ASR UI/model runtime and QR renderer remain blocked/unimplemented.
+Existing components: mobile shell/auth/local DB/sync, FastAPI account service, PostgreSQL/private development DB, RapidOCR/file store, legacy activity/insights/passport screens. Stage 1 components: financial claim service/routes, expenses/movements, scoped confirmation links/status, outbox writes, demo marker/seeder and capture screens. Voice UI and local ASR runtime are implemented in source; the actual recording and model inference were not exercised in this verification pass. QR rendering is not verified as available. Stages 2–4 remain partial and the legacy insights/passport are not calculated from the canonical reconciled financial model.
 
 ## Target deployment boundary
 
@@ -34,7 +35,8 @@ flowchart TB
     API[FastAPI modular monolith]
     RULES[Python rules + validation]
     ASR[Faster Whisper · local bounded worker]
-    OLLAMA[Ollama Qwen · loopback only]
+  OLLAMA[Ollama Gemma E4B · loopback only]
+  OLLAMA2[Ollama Qwen 3.5 4B · failure fallback]
     DB[(PostgreSQL)]
     FILES[Private filesystem/object volume]
     OUTBOX[(PostgreSQL outbox)]
@@ -45,6 +47,7 @@ flowchart TB
   API --> RULES
   API --> ASR
   RULES --> OLLAMA
+  OLLAMA -. failure fallback .-> OLLAMA2
   OLLAMA -. only if enabled and data permitted .-> GROQ
   API --> DB
   API --> FILES

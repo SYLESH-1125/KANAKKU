@@ -17,6 +17,7 @@ import {
   getReceivables,
   getConfirmationStatus,
   type IncomeStream,
+  type InterpretTextResponse,
   type Receivable,
   type EvidenceAttachResult,
   type ConfirmationStatus,
@@ -25,6 +26,7 @@ import {
   type WorkCapture,
   type WorkCaptureResult,
 } from '@/api/stage1';
+import { VoiceCapture } from './voice-capture';
 import { siteUrl } from '@/api/base-url';
 import { ApiError } from '@/api/client';
 import { Button } from '@/components/button';
@@ -80,9 +82,15 @@ export function Stage1Capture() {
   const [serviceId, setServiceId] = useState('');
   const [serviceName, setServiceName] = useState('');
   const [customer, setCustomer] = useState('');
+  const [quantity, setQuantity] = useState('');
+  const [voiceDraft, setVoiceDraft] = useState<{ transcript: string; interpretation: InterpretTextResponse } | null>(null);
+  const [voiceReviewed, setVoiceReviewed] = useState(false);
+  const [completionStatus, setCompletionStatus] = useState<WorkCapture['completionStatus']>('UNKNOWN');
   const [agreed, setAgreed] = useState('');
-  const [cash, setCash] = useState('');
-  const [upi, setUpi] = useState('');
+  const [payments, setPayments] = useState<{ id: string; method: WorkCapture['payments'][number]['paymentMethod']; amount: string }[]>([
+    { id: Crypto.randomUUID(), method: 'CASH', amount: '' },
+    { id: Crypto.randomUUID(), method: 'UPI', amount: '' },
+  ]);
   const [workDate, setWorkDate] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [queue, setQueue] = useState<Stage1CaptureRow[]>([]);
@@ -150,15 +158,17 @@ export function Stage1Capture() {
   }, [token]);
 
   const totalPaise = amountPaise(agreed);
-  const cashPaise = amountPaise(cash);
-  const upiPaise = amountPaise(upi);
-  const receivedPaise = (cashPaise ?? 0) + (upiPaise ?? 0);
+  const paymentPaise = payments.map((payment) => amountPaise(payment.amount));
+  const receivedPaise = paymentPaise.reduce<number>((sum, value) => sum + (value ?? 0), 0);
   const overflow = totalPaise !== undefined && receivedPaise > totalPaise;
-  const invalidMoney = [agreed, cash, upi].some((value) => value.trim() && amountPaise(value) === undefined);
+  const invalidMoney = [agreed, ...payments.map((payment) => payment.amount)].some((value) => value.trim() && amountPaise(value) === undefined);
   const invalidDates = (workDate.trim() && !validDay(workDate)) || (dueDate.trim() && !validDay(dueDate));
   const selectedService = services.find((service) => service.id === serviceId && service.incomeStreamId === streamId);
   const chosenService = serviceName.trim() || selectedService?.label || '';
-  const canSave = Boolean(streamId && chosenService && (totalPaise !== undefined || receivedPaise > 0) && !overflow && !invalidMoney && !invalidDates);
+  const canSave = Boolean(streamId && chosenService && (totalPaise !== undefined || receivedPaise > 0) && !overflow && !invalidMoney && !invalidDates && (!voiceDraft || voiceReviewed));
+  const markVoiceDraftEdited = () => {
+    if (voiceDraft) setVoiceReviewed(false);
+  };
 
   async function addStream() {
     if (!token || !streamLabel.trim()) return;
@@ -181,39 +191,53 @@ export function Stage1Capture() {
     const requestId = Crypto.randomUUID();
     const workEventId = Crypto.randomUUID();
     const lineId = Crypto.randomUUID();
-    const payments = [
-      cashPaise ? { id: Crypto.randomUUID(), amountPaise: cashPaise, paymentMethod: 'CASH' as const } : null,
-      upiPaise ? { id: Crypto.randomUUID(), amountPaise: upiPaise, paymentMethod: 'UPI' as const } : null,
-    ].filter((payment): payment is NonNullable<typeof payment> => payment !== null);
+    const paymentClaims = payments.flatMap((payment, index) => {
+      const amount = paymentPaise[index];
+      return amount ? [{ id: payment.id, amountPaise: amount, paymentMethod: payment.method }] : [];
+    });
+    const candidate = voiceDraft?.interpretation.candidate;
     return {
       envelope: {
         clientRequestId: requestId,
-        sourceType: 'MANUAL',
+        sourceType: voiceDraft ? 'VOICE' : 'MANUAL',
         capturedAt: new Date().toISOString(),
         language,
+        ...(voiceDraft ? {
+          contentText: voiceDraft.transcript,
+          parsedCandidate: {
+            candidate: voiceDraft.interpretation.candidate,
+            rawModelCandidate: voiceDraft.interpretation.rawModelCandidate,
+            validationIssues: voiceDraft.interpretation.validationIssues,
+            provider: voiceDraft.interpretation.provider,
+            modelUsed: voiceDraft.interpretation.modelUsed,
+            workerReviewed: voiceReviewed,
+          },
+          unresolvedFields: voiceDraft.interpretation.candidate.unresolvedFields,
+        } : {}),
       },
       incomeStreamId: streamId,
       workEventId,
       ...(customer.trim() ? { counterparty: { displayName: customer.trim() } } : {}),
       ...(validDay(workDate) ? { workDate: validDay(workDate) } : {}),
       ...(validDay(dueDate) ? { dueDate: validDay(dueDate) } : {}),
-      completionStatus: 'UNKNOWN',
+      completionStatus,
       lineItems: [
         {
           id: lineId,
           ...(selectedService ? { serviceId: selectedService.id } : {}),
           serviceLabel: chosenService,
+          ...(Number(quantity) > 0 ? { quantity: Number(quantity) } : {}),
           agreedAmountPaise: totalPaise ?? null,
-          fieldOrigin: 'EXPLICIT',
+          fieldOrigin: voiceDraft ? 'EXTRACTED' : 'EXPLICIT',
         },
       ],
-      payments: payments.map((payment) => ({
+      payments: paymentClaims.map((payment) => ({
         ...payment,
-        claimKind: 'RECEIPT',
+        claimKind: candidate?.intent === 'record_advance' ? 'ADVANCE' : 'RECEIPT',
         financialClass: 'WORK_INCOME',
         reportedStatus: 'REPORTED_RECEIVED',
       })),
-      allocations: payments.map((payment) => ({
+      allocations: paymentClaims.map((payment) => ({
         id: Crypto.randomUUID(),
         paymentClaimId: payment.id,
         allocatedPaise: payment.amountPaise,
@@ -234,6 +258,8 @@ export function Stage1Capture() {
       setResult(committed);
       setConfirmationStatus(null);
       setConfirmationUrl('');
+      setVoiceDraft(null);
+      setVoiceReviewed(false);
       await refreshReceivables().catch(() => {});
       await refreshQueue();
     } catch (error) {
@@ -244,6 +270,26 @@ export function Stage1Capture() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function useVoiceDraft(transcript: string, interpretation: InterpretTextResponse) {
+    const candidate = interpretation.candidate;
+    setVoiceDraft({ transcript, interpretation });
+    setVoiceReviewed(false);
+    setCustomer(candidate.customerName ?? '');
+    setServiceName(candidate.workDescription ?? '');
+    setServiceId(candidate.serviceId ?? '');
+    setQuantity(candidate.quantity === null ? '' : String(candidate.quantity));
+    setAgreed(candidate.agreedAmountPaise === null ? '' : (candidate.agreedAmountPaise / 100).toFixed(2));
+    if (candidate.workDate) setWorkDate(candidate.workDate);
+    setPayments(candidate.payments
+      .filter((payment) => payment.status === 'REPORTED_RECEIVED' && payment.direction !== 'OUT' && payment.amountPaise > 0)
+      .map((payment) => ({
+        id: Crypto.randomUUID(),
+        method: payment.paymentMethod,
+        amount: (payment.amountPaise / 100).toFixed(2),
+      })));
+    setCompletionStatus(candidate.completionStatus);
   }
 
   async function retryPending() {
@@ -365,13 +411,14 @@ export function Stage1Capture() {
     <StackScreen>
       <DemoDataNotice />
       <ThemedText>{t('stage1Intro')}</ThemedText>
+      {streamId ? <VoiceCapture token={token} language={language} incomeStreamId={streamId} onUseDraft={useVoiceDraft} /> : null}
       <Button variant="secondary" title="Record an expense or money movement" onPress={() => router.push('/stage1-other')} />
       <ThemedText variant="heading">{t('stage1Occupation')}</ThemedText>
       {streams.length > 0 ? (
         <Chips
           label={t('stage1Occupation')}
           value={streamId}
-          onChange={setStreamId}
+          onChange={(value) => { markVoiceDraftEdited(); setStreamId(value); }}
           options={streams.map((stream) => ({ value: stream.id, label: stream.label }))}
         />
       ) : (
@@ -399,19 +446,37 @@ export function Stage1Capture() {
               label={t('stage1Service')}
               value={serviceId}
               onChange={(id) => {
+                markVoiceDraftEdited();
                 setServiceId(id);
                 setServiceName('');
               }}
               options={services.filter((service) => service.incomeStreamId === streamId).map((service) => ({ value: service.id, label: service.label }))}
             />
           ) : null}
-          <Field label={t('stage1CustomService')} value={serviceName} onChangeText={setServiceName} maxLength={120} />
-          <Field label={t('stage1Customer')} value={customer} onChangeText={setCustomer} maxLength={120} />
-          <Field label={t('stage1Agreed')} value={agreed} onChangeText={setAgreed} keyboardType="decimal-pad" error={agreed.trim() && amountPaise(agreed) === undefined ? 'Enter a positive amount with up to two decimal places.' : null} />
-          <Field label={t('stage1CashReceived')} value={cash} onChangeText={setCash} keyboardType="decimal-pad" error={cash.trim() && amountPaise(cash) === undefined ? 'Enter a positive amount with up to two decimal places.' : null} />
-          <Field label={t('stage1UpiReceived')} value={upi} onChangeText={setUpi} keyboardType="decimal-pad" error={upi.trim() && amountPaise(upi) === undefined ? 'Enter a positive amount with up to two decimal places.' : null} />
-          <Field label={t('stage1WorkDate')} value={workDate} onChangeText={setWorkDate} maxLength={10} placeholder="2026-12-17" error={workDate.trim() && !validDay(workDate) ? 'Enter a valid date as YYYY-MM-DD.' : null} />
-          <Field label={t('stage1DueDate')} value={dueDate} onChangeText={setDueDate} maxLength={10} placeholder="2026-12-24" error={dueDate.trim() && !validDay(dueDate) ? 'Enter a valid date as YYYY-MM-DD.' : null} />
+          <Field label={t('stage1CustomService')} value={serviceName} onChangeText={(value) => { markVoiceDraftEdited(); setServiceName(value); }} maxLength={120} />
+          <Field label={t('stage1Customer')} value={customer} onChangeText={(value) => { markVoiceDraftEdited(); setCustomer(value); }} maxLength={120} />
+          <Field label="Quantity (optional)" value={quantity} onChangeText={(value) => { markVoiceDraftEdited(); setQuantity(value); }} keyboardType="decimal-pad" />
+          <Field label={t('stage1Agreed')} value={agreed} onChangeText={(value) => { markVoiceDraftEdited(); setAgreed(value); }} keyboardType="decimal-pad" error={agreed.trim() && amountPaise(agreed) === undefined ? 'Enter a positive amount with up to two decimal places.' : null} />
+          <ThemedText variant="bodyStrong">Reported received payments</ThemedText>
+          {payments.map((payment, index) => (
+            <View key={payment.id} style={styles.summary}>
+              <Chips
+                label={`Payment ${index + 1} method`}
+                value={payment.method}
+                onChange={(method) => { markVoiceDraftEdited(); setPayments((current) => current.map((row) => row.id === payment.id ? { ...row, method: method as typeof payment.method } : row)); }}
+                options={[
+                  { value: 'CASH', label: 'Cash' }, { value: 'UPI', label: 'UPI' },
+                  { value: 'BANK', label: 'Bank' }, { value: 'PLATFORM', label: 'Platform' },
+                  { value: 'OTHER', label: 'Other' }, { value: 'UNKNOWN', label: 'Unknown' },
+                ]}
+              />
+              <Field label={`Payment ${index + 1} amount (₹)`} value={payment.amount} onChangeText={(amount) => { markVoiceDraftEdited(); setPayments((current) => current.map((row) => row.id === payment.id ? { ...row, amount } : row)); }} keyboardType="decimal-pad" error={payment.amount.trim() && amountPaise(payment.amount) === undefined ? 'Enter a positive amount with up to two decimal places.' : null} />
+              <Button variant="quiet" title="Remove payment row" onPress={() => setPayments((current) => current.filter((row) => row.id !== payment.id))} disabled={payments.length <= 1} />
+            </View>
+          ))}
+          <Button variant="secondary" title="Add another payment" onPress={() => setPayments((current) => [...current, { id: Crypto.randomUUID(), method: 'UNKNOWN', amount: '' }])} />
+          <Field label={t('stage1WorkDate')} value={workDate} onChangeText={(value) => { markVoiceDraftEdited(); setWorkDate(value); }} maxLength={10} placeholder="2026-12-17" error={workDate.trim() && !validDay(workDate) ? 'Enter a valid date as YYYY-MM-DD.' : null} />
+          <Field label={t('stage1DueDate')} value={dueDate} onChangeText={(value) => { markVoiceDraftEdited(); setDueDate(value); }} maxLength={10} placeholder="2026-12-24" error={dueDate.trim() && !validDay(dueDate) ? 'Enter a valid date as YYYY-MM-DD.' : null} />
           <View style={styles.summary}>
             <ThemedText variant="bodyStrong">{t('stage1Summary')}</ThemedText>
             <ThemedText>{`${t('stage1Received')}: ₹${(receivedPaise / 100).toFixed(2)}`}</ThemedText>
@@ -423,6 +488,14 @@ export function Stage1Capture() {
             {overflow ? <ThemedText role="alert">Payment is greater than the agreed work value. Review the amounts.</ThemedText> : null}
           </View>
           <ThemedText variant="small">{t('stage1NotVerified')}</ThemedText>
+          {voiceDraft ? (
+            <View style={styles.summary}>
+              <ThemedText role="alert">Voice interpreted as a draft. Check each field and payment row against the transcript before saving.</ThemedText>
+              {voiceDraft.interpretation.validationIssues.map((issue) => <ThemedText key={issue} role="alert">Needs review: {issue}</ThemedText>)}
+              {voiceDraft.interpretation.candidate.conflictingFields.map((field) => <ThemedText key={field} role="alert">Conflicting field: {field}</ThemedText>)}
+              <Button title={voiceReviewed ? 'Voice draft reviewed' : 'I checked and corrected this draft'} onPress={() => setVoiceReviewed(true)} disabled={voiceReviewed || busy} />
+            </View>
+          ) : null}
           <Button title={t('stage1SaveClaim')} onPress={saveClaim} loading={busy} disabled={!canSave} />
         </>
       ) : null}

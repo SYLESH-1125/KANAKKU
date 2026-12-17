@@ -94,7 +94,7 @@ async def interpret_text_candidate(
         (worker, body.income_stream_id),
     ).fetchone() is None:
         raise Problem(404, "STREAM_NOT_FOUND", "Income stream not found.")
-    candidate, provider, fallback = await interpret_text(body.text, settings)
+    candidate, provider, fallback, raw_model_candidate, validation_issues, model_used = await interpret_text(body.text, settings)
     candidate.service_id = None
     candidate.service_id_origin = None
     if body.income_stream_id is not None and candidate.work_description:
@@ -116,7 +116,20 @@ async def interpret_text_candidate(
             candidate.unresolved_fields.append("service")
     elif body.income_stream_id is not None and "service" not in candidate.unresolved_fields:
         candidate.unresolved_fields.append("service")
-    return InterpretTextResponse(candidate=candidate, provider=provider, fallback_reason=fallback)
+    safe_intents = {"record_work", "record_work_and_payment", "record_receivable", "record_advance"}
+    return InterpretTextResponse(
+        candidate=candidate,
+        raw_model_candidate=raw_model_candidate,
+        validation_issues=validation_issues,
+        model_used=model_used,
+        safe_for_work_capture=(
+            candidate.intent in safe_intents
+            and not validation_issues
+            and not candidate.conflicting_fields
+        ),
+        provider=provider,
+        fallback_reason=fallback,
+    )
 
 
 @router.post("/voice/transcribe", response_model=TranscriptResponse, max_body_size=MAX_AUDIO_BYTES)

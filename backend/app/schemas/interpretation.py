@@ -21,17 +21,28 @@ Intent = Literal[
     "unknown",
 ]
 Origin = Literal["EXPLICIT", "EXTRACTED", "DEFAULTED", "DERIVED"]
+FinancialDirection = Literal["IN", "OUT", "UNKNOWN"]
+EconomicPurpose = Literal[
+    "WORK_INCOME", "BUSINESS_EXPENSE", "PERSONAL_TRANSFER", "OWN_TRANSFER",
+    "CASH_DEPOSIT", "CASH_WITHDRAWAL", "LOAN", "REFUND", "COLLECTED_FOR_OTHER",
+    "ADVANCE", "UNKNOWN",
+]
 
 
 class PaymentCandidate(Model):
     amount_paise: int = Field(gt=0)
     payment_method: Literal["CASH", "UPI", "BANK", "PLATFORM", "OTHER", "UNKNOWN"] = "UNKNOWN"
     status: Literal["REPORTED_RECEIVED", "PENDING", "FAILED", "UNKNOWN"] = "UNKNOWN"
+    direction: FinancialDirection = "UNKNOWN"
+    economic_purpose: EconomicPurpose = "UNKNOWN"
+    claim_kind: Literal["RECEIPT", "ADVANCE", "PLATFORM_GROSS", "INCENTIVE", "DEDUCTION", "REFUND", "OTHER"] = "RECEIPT"
     field_origin: Origin = "EXTRACTED"
 
 
 class InterpretationCandidate(Model):
     intent: Intent = "unknown"
+    payment_direction: FinancialDirection = "UNKNOWN"
+    economic_purpose: EconomicPurpose = "UNKNOWN"
     customer_name: str | None = None
     customer_name_origin: Origin | None = None
     work_description: str | None = None
@@ -60,6 +71,10 @@ class InterpretTextRequest(Model):
 
 class InterpretTextResponse(Model):
     candidate: InterpretationCandidate
+    raw_model_candidate: InterpretationCandidate | None = None
+    validation_issues: list[str] = Field(default_factory=list)
+    model_used: str | None = None
+    safe_for_work_capture: bool = False
     provider: Literal["RULES", "OLLAMA", "GROQ"]
     fallback_reason: str | None = None
     requires_worker_review: Literal[True] = True

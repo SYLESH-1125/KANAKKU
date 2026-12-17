@@ -8,6 +8,45 @@ export type OccupationTemplate = {
   services: { code: string; label: string; aliases: string[] }[];
 };
 
+export type InterpretationCandidate = {
+  intent: string;
+  paymentDirection: 'IN' | 'OUT' | 'UNKNOWN';
+  economicPurpose: string;
+  customerName: string | null;
+  workDescription: string | null;
+  serviceId: string | null;
+  quantity: number | null;
+  agreedAmountPaise: number | null;
+  workDate: string | null;
+  payments: { amountPaise: number; paymentMethod: 'CASH' | 'UPI' | 'BANK' | 'PLATFORM' | 'OTHER' | 'UNKNOWN'; status: 'REPORTED_RECEIVED' | 'PENDING' | 'FAILED' | 'UNKNOWN'; direction: 'IN' | 'OUT' | 'UNKNOWN'; economicPurpose: string; claimKind: string }[];
+  dueDatePhrase: string | null;
+  completionStatus: 'PLANNED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED' | 'UNKNOWN';
+  unresolvedFields: string[];
+  conflictingFields: string[];
+  clarificationCandidates: string[];
+};
+
+export type InterpretTextResponse = {
+  candidate: InterpretationCandidate;
+  rawModelCandidate: InterpretationCandidate | null;
+  validationIssues: string[];
+  modelUsed: string | null;
+  safeForWorkCapture: boolean;
+  provider: 'RULES' | 'OLLAMA' | 'GROQ';
+  fallbackReason: string | null;
+  requiresWorkerReview: true;
+  saved: false;
+};
+
+export type TranscriptResponse = {
+  transcript: string;
+  language: 'ta' | 'hi' | 'en' | null;
+  durationSeconds: number;
+  provider: 'faster_whisper';
+  model: string;
+  requiresWorkerReview: true;
+};
+
 export type IncomeStream = {
   id: string;
   occupationCode: string;
@@ -31,6 +70,7 @@ export type WorkCapture = {
     capturedAt: string;
     language?: 'ta' | 'hi' | 'en';
     contentText?: string;
+    parsedCandidate?: Record<string, unknown>;
     unresolvedFields?: string[];
   };
   incomeStreamId: string;
@@ -110,6 +150,41 @@ export const getOccupationTemplates = (token: string) =>
 
 export const getIncomeStreams = (token: string) =>
   request<IncomeStream[]>('/stage1/income-streams', { token });
+
+export async function transcribeVoice(token: string, uri: string): Promise<TranscriptResponse> {
+  const form = new FormData();
+  form.append('file', { uri, name: 'kanakku-recording.m4a', type: 'audio/mp4' } as unknown as Blob);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 150_000);
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl()}/stage1/voice/transcribe`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+      signal: controller.signal,
+    });
+  } catch {
+    throw new Error('VOICE_UPLOAD_FAILED');
+  } finally {
+    clearTimeout(timer);
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(typeof body?.error?.code === 'string' ? body.error.code : 'VOICE_TRANSCRIPTION_FAILED');
+  return body as TranscriptResponse;
+}
+
+export const interpretCaptureText = (
+  token: string,
+  text: string,
+  language: 'ta' | 'hi' | 'en',
+  incomeStreamId: string
+) => request<InterpretTextResponse>('/stage1/interpret/text', {
+  method: 'POST',
+  token,
+  json: { text, language, incomeStreamId },
+  timeoutMs: 90_000,
+});
 
 export const createIncomeStream = (token: string, occupationCode: string, label: string) =>
   request<IncomeStream>('/stage1/income-streams', {

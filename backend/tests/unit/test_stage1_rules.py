@@ -53,5 +53,73 @@ def test_cash_deposit_is_not_classified_as_work_income():
     assert candidate.payments == []
 
 
+def test_family_transfer_is_not_work_income():
+    candidate = interpret_financial_text("Received 1000 from my family as a personal transfer")
+    assert candidate.intent == "record_money_movement"
+    assert candidate.payments == []
+    assert candidate.agreed_amount_paise is None
+
+
+def test_money_collected_for_another_party_is_not_income():
+    candidate = interpret_financial_text("Collected 900 on behalf of the merchant")
+    assert candidate.intent == "record_money_movement"
+    assert candidate.payments == []
+
+
+def test_deposit_and_work_amount_context_does_not_create_receipt_claim():
+    candidate = interpret_financial_text("Deposited 1200 cash into my bank account")
+    assert candidate.intent == "record_money_movement"
+    assert candidate.agreed_amount_paise is None
+    assert candidate.payments == []
+
+
+def test_future_balance_is_not_reported_as_received():
+    candidate = interpret_financial_text("Blouse work total 1000, balance 600 next week")
+    assert candidate.intent == "record_receivable"
+    assert candidate.agreed_amount_paise == 100_000
+    assert candidate.payments == []
+    assert candidate.payment_direction == "UNKNOWN"
+
+
+def test_expense_has_out_direction_and_no_payment_claim():
+    candidate = interpret_financial_text("Spent 300 rupees on petrol")
+    assert candidate.intent == "record_expense"
+    assert candidate.payment_direction == "OUT"
+    assert candidate.economic_purpose == "BUSINESS_EXPENSE"
+    assert candidate.payments == []
+
+
+def test_tamil_romanized_cash_alias_is_preserved():
+    candidate = interpret_financial_text("Alteration total 500, received 500 rokkam")
+    assert candidate.payments[0].payment_method == "CASH"
+
+
 def test_unicode_and_whitespace_are_normalized():
     assert normalize_text("  ₹1,500\u00a0cash  ") == "₹1,500 cash"
+
+
+def test_loan_proceeds_are_not_work_income():
+    candidate = interpret_financial_text("Received a loan of 5000")
+    assert candidate.intent == "record_money_movement"
+    assert candidate.economic_purpose == "LOAN"
+    assert candidate.payments == []
+
+
+def test_romanized_expense_is_not_a_receipt():
+    candidate = interpret_financial_text("Petrol ku 300 rokkam selavu panninen")
+    assert candidate.intent == "record_expense"
+    assert candidate.payment_direction == "OUT"
+    assert candidate.payments == []
+
+
+def test_tamil_deferred_balance_is_not_received():
+    candidate = interpret_financial_text("தையல் வேலை 1000, மீதி 600 நாளைக்கு தருவாங்க")
+    assert candidate.intent == "record_receivable"
+    assert candidate.payments == []
+
+
+def test_unattributed_generic_credit_stays_unclassified():
+    candidate = interpret_financial_text("There is a credit of 500, source and purpose unknown")
+    assert candidate.intent == "record_money_movement"
+    assert candidate.economic_purpose == "UNKNOWN"
+    assert candidate.payments == []

@@ -25,12 +25,18 @@ class Settings(BaseSettings):
     enable_rules: bool = True
     enable_local_asr: bool = True
     asr_provider: str = "faster_whisper"
-    asr_model: str = "large-v3-turbo"
+    asr_model: str = "small"
     asr_device: str = "cpu"
     asr_compute_type: str = "int8"
+    asr_cpu_threads: int = Field(default=4, ge=1, le=8)
+    asr_local_files_only: bool = True
+    asr_cache_dir: Path = BACKEND_DIR.parent / ".tools" / "huggingface" / "hub"
     enable_ollama: bool = True
     ollama_url: str = "http://127.0.0.1:11434"
-    ollama_model: str = "qwen3.5:4b"
+    ollama_model: str = "gemma4:e4b"
+    ollama_fallback_model: str = "qwen3.5:4b"
+    ollama_max_output_tokens: int = Field(default=512, ge=128, le=1024)
+    ollama_keep_alive: str = "5m"
     interpreter_preference: str = "LOCAL_FIRST"
     enable_groq: bool = False
     groq_model: str = "openai/gpt-oss-20b"

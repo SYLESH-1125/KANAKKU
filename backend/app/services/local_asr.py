@@ -31,15 +31,25 @@ def _model(settings: Settings):
         if _MODEL is None or _MODEL_KEY != key:
             try:
                 from faster_whisper import WhisperModel
+                from faster_whisper.utils import download_model
             except ImportError:
                 raise Problem(503, "ASR_NOT_INSTALLED", "Local speech recognition is not installed.") from None
             try:
-                _MODEL = WhisperModel(
+                # Resolve names from the pre-populated HF cache only. Never trigger a model
+                # download at first use or send audio to an external transcription service.
+                model_path = download_model(
                     settings.asr_model,
+                    local_files_only=settings.asr_local_files_only,
+                    cache_dir=str(settings.asr_cache_dir),
+                )
+                _MODEL = WhisperModel(
+                    model_path,
                     device=settings.asr_device,
                     compute_type=settings.asr_compute_type,
-                    cpu_threads=max(1, min(os.cpu_count() or 2, 8)),
+                    cpu_threads=max(1, min(settings.asr_cpu_threads, os.cpu_count() or 1)),
                 )
+            except FileNotFoundError:
+                raise Problem(503, "ASR_MODEL_NOT_CACHED", "The selected speech model is not available offline; enter the details manually.") from None
             except Exception:  # noqa: BLE001 - inference runtimes expose backend-specific failures
                 raise Problem(503, "ASR_UNAVAILABLE", "Local speech recognition is unavailable; enter the details manually.") from None
             _MODEL_KEY = key
@@ -59,7 +69,8 @@ def _transcribe_file(path: Path, settings: Settings) -> dict:
                 task="transcribe",
                 language=None,
                 beam_size=5,
-                vad_filter=False,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 1000},
                 without_timestamps=True,
             )
             if info.duration > MAX_AUDIO_SECONDS:

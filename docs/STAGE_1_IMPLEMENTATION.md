@@ -16,28 +16,35 @@ Evidence can be attached to an existing Stage 1 target without creating another 
 
 The transactional outbox persists `financial.claim.committed`, `evidence.attached`, and `counterparty.responded` events. Current claim status is `AWAITING_ASSESSMENT`. No Stage 2 trust engine or fabricated verification result is included.
 
+## Current implementation update
+
+- Voice UI and audio upload client are in source, and the server ASR integration is lazy and offline-capable. The user reports the Faster Whisper Small cache is installed. The actual ASR model and a physical phone were not exercised in this pass.
+- Gemma E4B is the primary local structured extractor, with Qwen 3.5 4B as provider-failure fallback. A 12-example user benchmark and a separate 100-case synthetic evaluation harness are documented. Only deterministic rules mode ran in this pass.
+- The mobile work form now represents any number of separate payment rows/methods. Voice candidates preserve provenance and require explicit review; editing a value invalidates that acknowledgement.
+- Safety corpus follow-up: deterministic handling now separates total/gross/deduction/balance roles, refuses unsupported generic income attribution, and discards instruction-like prefixes when the source statement is clearly delimited. The 100-case rules run reports 0 excess receipts vs labels; extraction is not perfect and is not a production guarantee.
+- Latest verification: 113 backend unit tests, Ruff, 27 mobile suites/244 Jest tests, TypeScript, and focused ESLint pass. Full DB suite: 119 passed, 2 failed, 98 errors, with database setup blocked by sandbox `pg_ctl` restricted-token error.
+- The project is not yet an integrated Stage 1–4 product: Stage 2 has the transactional event boundary but no full reconciliation engine; legacy insights, readiness, passport and schemes screens have not been migrated to canonical reconciled Stage 1 claims.
+
 ## Still required for the finale MVP
 
-- Expo audio capture UI plus installed `expo-audio`.
-- Installed Faster Whisper dependency and selected downloaded model; benchmark Tamil, English and mixed utterances before calling local ASR ready.
-- Ollama and Qwen download/latency test.
-- QR display for the acknowledgment link.
+- Run real recording, Faster Whisper transcription, and Gemma interpretation on a physical device/host. User-provided model benchmarks are not a substitute for this integration test.
+- QR rendering and public customer acknowledgment on a separate device.
 - OCR review and matching to an existing payment claim.
-- Mobile CSV import and worker review/classification UI. The authenticated backend endpoint now persists imported rows as unclassified source observations, with idempotency and Stage 2 events.
-- A tap-based demo profile selector; current access uses the normal OTP flow with three seeded synthetic phone numbers.
-- Full action inbox including sync errors and customer replies.
+- Mobile CSV import review/classification UI; the backend import persists unclassified source observations.
+- One actionable Income Inbox covering drafts, sync issues, imports, evidence and customer responses.
 - Full DB-backed regression suite and physical-device end-to-end run.
+- Stage 2 reconciliation consumer and Stage 3/4 integration with canonical reconciled claims; existing downstream screens remain legacy-backed.
 
 Three synthetic profiles are seeded in the private development database by `backend/scripts/seed_stage1_demo.py`. The script requires `KANAKKU_DEMO_MODE=true`, marks accounts with `workers.demo_synthetic`, and its reset path deletes only those marked accounts. The mobile UI reads the server marker and displays a fictional-data notice. The flow does not bypass authentication.
 
 ## Verification as of 2026-12-17
 
-- From `backend`, `..\.tools\python313\python.exe -m ruff check app tests`: passed (Python is in the workspace-root `.tools` directory).
-- From `backend`, `..\.tools\python313\python.exe -m pytest tests/unit -q`: 90 passed after adding CSV parsing validation.
+- From `backend`, Ruff on `app tests scripts`: passed.
+- From `backend`, `..\.tools\python313\python.exe -m pytest tests\unit -q`: **113 passed**.
 - Mobile `npm run typecheck`: passed.
 - Mobile targeted ESLint for the Stage 1 screen/API: passed.
 - Mobile `npm test -- --runInBand`: 27 suites and 244 tests passed.
 - Live local synthetic API journey: split payment, idempotent capture, later settlement, evidence attach, customer page, one-use response and outbox status exercised; synthetic accounts deleted afterward.
-- Full backend integration suite is not verified because this sandbox cannot launch the bundled PostgreSQL process.
+- Full backend suite: **119 passed, 2 failed, 98 errors**. `pg_ctl` cannot start in this Windows sandbox (`could not create restricted token: error code 87`); database-backed tests remain unverified.
 - CSV upload API was live-tested with two synthetic rows: durable review status, idempotent replay and 409 on changed-file replay were verified; temporary account was erased.
-- Device microphone/audio and on-device AI have not been run; dependencies are blocked from downloading in the current environment.
+- User reports the voice and local model dependencies/caches are available. This verification pass did not load Whisper, invoke Ollama, or test recording on a device.

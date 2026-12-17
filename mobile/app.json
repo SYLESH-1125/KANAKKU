@@ -38,7 +38,13 @@
       ],
       "@react-native-community/datetimepicker",
       "expo-secure-store",
-      "expo-audio"
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "KANAKKU records a short voice note only when you choose voice capture. The recording is sent to your configured backend for transcription.",
+          "recordAudioAndroid": true
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

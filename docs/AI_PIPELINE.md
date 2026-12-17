@@ -11,7 +11,7 @@ flowchart LR
   C[OCR text] --> R
   R --> D{Intent and amount roles resolved?}
   D -->|yes| Q[Candidate for worker review]
-  D -->|no / ambiguous| O[Optional Ollama Qwen schema extraction]
+  D -->|no / ambiguous| O[Optional Ollama Gemma E4B schema extraction]
   O -->|disabled / unavailable / invalid| F[Rules candidate + original text]
   O -->|valid JSON| M[Merge: deterministic facts take priority]
   M --> S[Alias and RapidFuzz service match]
@@ -26,7 +26,7 @@ flowchart LR
 
 ## Local and cloud adapters
 
-- Ollama adapter: loopback-only endpoint, schema-constrained JSON, low temperature, bounded context and timeout. Approved tag is `qwen3.5:4b`; installation/model are not verified here.
+- Ollama adapter: loopback-only endpoint, schema-constrained JSON, temperature 0, 4096-token context and bounded output/timeout. Current primary is `gemma4:e4b`; `qwen3.5:4b` is the configured provider-failure fallback. The user verified both tags and supplied a 12-case local benchmark; this workspace has not rerun model inference.
 - Groq adapter: optional, disabled by default, credentials optional until enabled. External calls require cloud permission for real data; demo inputs may be explicitly allowed. Provider errors never create a financial write.
 - Gemini: disabled; no required dependency.
 - No agent framework. The API/service controls branching and validation.
@@ -39,4 +39,4 @@ Candidate fields distinguish explicit/extracted/defaulted/derived values. Missin
 
 ## Evaluation status
 
-Parser tests cover split payments, numbers, negation, pay-later and ambiguity; these are synthetic text tests. No actual audio transcription or model evaluation has been run because Faster Whisper/Ollama packages and weights are not installed. See `VOICE_EVALUATION.md` for the required test plan.
+`backend/scripts/evaluate_financial_interpretation.py` generates 100 synthetic utterances (80 development, 20 held out by complete intent family). Rules-only mode was executed locally; results are recorded in `VOICE_EVALUATION.md`. The model mode is opt-in and is not run by the ordinary tests. The corpus is a regression benchmark, not a representative production population. See `VOICE_EVALUATION.md` for the exact user-provided local model results and limitations.

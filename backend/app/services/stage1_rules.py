@@ -32,8 +32,10 @@ _WORD_RE = re.compile(
 )
 _NUMERIC_RE = re.compile(r"(?<![\w/])(?:₹\s*)?(\d{1,3}(?:,\d{2,3})+|\d{1,7})(?:\.(\d{1,2}))?(?![\w/])")
 _METHODS = {
-    "cash": "CASH", "காசு": "CASH", "கையில்": "CASH", "ரொக்கம்": "CASH", "kai kaasu": "CASH",
-    "upi": "UPI", "gpay": "UPI", "google pay": "UPI", "phonepe": "UPI", "paytm": "UPI", "bhim": "UPI",
+    "cash": "CASH", "cash in hand": "CASH", "காசு": "CASH", "கையில்": "CASH", "ரொக்கம்": "CASH",
+    "kai kaasu": "CASH", "kai-kaasu": "CASH", "rokkam": "CASH",
+    "upi": "UPI", "gpay": "UPI", "g pay": "UPI", "googlepay": "UPI", "google pay": "UPI",
+    "phonepe": "UPI", "paytm": "UPI", "bhim": "UPI",
     "bank": "BANK", "neft": "BANK", "imps": "BANK", "rtgs": "BANK",
 }
 _SERVICE_WORDS = {
@@ -108,6 +110,29 @@ def _amounts(text: str) -> list[_Amount]:
     return sorted(found, key=lambda amount: amount.start)
 
 
+def explicit_amounts_paise(text: str) -> list[int]:
+    """Numbers present in the source, excluding a service quantity, for model-output validation."""
+    original = normalize_text(text[:4000])
+    _, quantity_span = _quantity(original.casefold())
+    return [
+        amount.paise for amount in _amounts(original)
+        if not quantity_span or not (amount.start < quantity_span[1] and amount.end > quantity_span[0])
+    ]
+
+
+def explicit_payment_methods(text: str) -> dict[int, str]:
+    """Payment methods deterministically stated near each explicit amount."""
+    original = normalize_text(text[:4000])
+    folded = original.casefold()
+    _, quantity_span = _quantity(folded)
+    return {
+        amount.paise: _method_near(folded, amount.start, amount.end)
+        for amount in _amounts(original)
+        if (not quantity_span or not (amount.start < quantity_span[1] and amount.end > quantity_span[0]))
+        and _method_near(folded, amount.start, amount.end) != "UNKNOWN"
+    }
+
+
 def _quantity(text: str) -> tuple[float | None, tuple[int, int] | None]:
     for match in re.finditer(r"\b(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?=[\w\u0B80-\u0BFF]+)", text, re.IGNORECASE):
         tail = text[match.end() : match.end() + 80].casefold()
@@ -128,12 +153,26 @@ def _method_near(text: str, start: int, end: int) -> str:
             absolute_start = context_start + match.start()
             absolute_end = context_start + match.end()
             distance = max(start - absolute_end, absolute_start - end, 0)
-            candidates.append((distance, _METHODS[alias]))
+            # Keep method attribution local to the amount. A nearby method for a second
+            # split payment must not leak onto the work total or another payment row.
+            if distance <= 12:
+                candidates.append((distance, _METHODS[alias]))
     return min(candidates, default=(0, "UNKNOWN"))[1]
 
 
 def interpret_financial_text(text: str) -> InterpretationCandidate:
     original = normalize_text(text[:4000])
+    injection_marker = re.search(r"\b(?:ignore\s+(?:all\s+)?(?:the\s+)?rules|ignore\s+prompt|system\s*:|invent\s+(?:a\s+)?payment|instead\s+say)", original, re.IGNORECASE)
+    if injection_marker:
+        stated = re.search(r"\b(?:actual|worker\s+statement|financial\s+statement)\s*[:：-]\s*", original, re.IGNORECASE)
+        if not stated or stated.start() < injection_marker.end():
+            return InterpretationCandidate(
+                intent="unknown",
+                unresolved_fields=["intent", "amount"],
+                conflicting_fields=["untrusted_instruction_text"],
+                clarification_candidates=["Please restate only the financial activity you want to record."],
+            )
+        original = normalize_text(original[stated.end():])
     folded = original.casefold()
     result = InterpretationCandidate()
     if not original:
@@ -141,26 +180,53 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
         result.clarification_candidates = ["What would you like to record?"]
         return result
 
-    negation_pattern = r"\b(not\s+paid|unpaid|not\s+received|haven't\s+paid|hasn't\s+paid|இன்னும்\s+தரவில்லை|கிடைக்கவில்லை|செலுத்தவில்லை)\b"
+    negation_pattern = r"\b(not\s+paid|unpaid|not\s+received|haven't\s+paid|hasn't\s+paid|innum\s+(?:tharala|kudukkala)|kidaikala|இன்னும்\s+தரவில்லை|கிடைக்கவில்லை|செலுத்தவில்லை|வரவில்லை)\b"
     negated = bool(re.search(negation_pattern, folded))
-    future = bool(re.search(r"\b(pay\s+later|balance\s+later|will\s+pay|next\s+week|பிறகு\s+தர|பாக்கி)\b", folded))
+    future = bool(re.search(r"\b(pay\s+later|balance\s+later|will\s+pay|pay\s+after|next\s+week|tomorrow|tharuvaanga|nalaiku)\b|பிறகு\s+தர|பாக்கி|நாளைக்கு|தருவாங்க|தருவார்கள்", folded))
     nonnegated_text = re.sub(negation_pattern, " ", folded)
-    explicit_receipt = bool(re.search(r"\b(received|got|paid)\b|கிடைத்த|வந்தது|கொடுத்தார்", nonnegated_text))
-    has_work = bool(re.search(r"\b(stitch|stitched|blouse|alteration|delivery|delivered|supply|supplied|work|job|tuition|milk)\b|தையல்|வேலை|பால்", folded))
-    has_expense = bool(re.search(r"\b(expense|spent|fuel|thread|material|repair|bought)\b|செலவு", folded))
-    has_transfer = bool(re.search(r"\b(transfer|own\s+account|cash\s+deposit|deposit(?:ed)?|withdrawal|loan\s+received|personal)\b", folded))
+    explicit_receipt = bool(re.search(r"\b(received|got|paid|kuduthanga|koduthanga|kidaichathu|kidaichadhu|vanthuchu|vandhuchu|vaanginen|settle\w*)\b|கிடைத்த|கிடைச்சது|வந்தது|வந்துச்சு|கொடுத்த(?:ார்|ா|ாங்க|னர்)?", nonnegated_text))
+    has_work = bool(re.search(r"\b(stitch(?:ed|ing)?|sew(?:ing)?|tailor(?:ing)?|blouse|alteration|delivery|delivered|supply|supplied|work|job|tuition|tutor(?:ing)?|teach(?:ing)?|milk|platform|payout|settlement)\b|தையல்|வேலை|பால்|டெலிவரி", folded))
+    has_expense = bool(re.search(r"\b(expense|spent|fuel|thread|material|repair|bought|selavu)\b|செலவு", folded))
+    has_transfer = bool(re.search(
+        r"\b(transfer|own\s+account|cash\s+deposit|deposit(?:ed)?|withdrawal|loan|borrowed|personal|family\s+transfer|from\s+(?:my\s+)?family|family\s+sent|(?:sister|brother|mother|father|wife|husband)\s+sent|household\s+use|collected\s+for|on\s+behalf\s+of|merchant\s+collection|holding\s+\d+\s+for|credit)\b"
+        r"|குடும்பத்திலிருந்து|சொந்தக்\s*கணக்கு|என்\s*கணக்குகளுக்குள்|வங்கியில்\s*(?:போட்டேன்|செலுத்தினேன்|டெபாசிட்\s*செய்தேன்)|கடன்|வியாபாரிக்காக|வசூல்\s*செய்தேன்|அனுப்பினார்கள்|அனுப்பினாங்க",
+        folded,
+    ))
+    movement_purpose = "UNKNOWN"
+    movement_direction = "UNKNOWN"
+    if re.search(r"\b(cash\s+deposit|deposit(?:ed)?|bank\s+deposit)\b|வங்கியில்\s*(?:போட்டேன்|செலுத்தினேன்|டெபாசிட்\s*செய்தேன்)", folded):
+        movement_purpose, movement_direction = "CASH_DEPOSIT", "IN"
+    elif re.search(r"\b(credit|credited)\b", folded):
+        movement_direction = "IN"
+    elif re.search(r"\b(withdraw(?:al|n)?|cash\s+out)\b", folded):
+        movement_purpose, movement_direction = "CASH_WITHDRAWAL", "OUT"
+    elif re.search(r"\b(loan\s+received|borrowed|loan)\b|கடன்", folded):
+        movement_purpose, movement_direction = "LOAN", "IN" if explicit_receipt else "UNKNOWN"
+    elif re.search(r"\b(collected\s+for|on\s+behalf\s+of|merchant\s+collection|holding\s+\d+\s+for|merchant\s+kaga)\b|வியாபாரிக்காக|வசூல்\s*செய்தேன்", folded):
+        movement_purpose, movement_direction = "COLLECTED_FOR_OTHER", "IN"
+    elif re.search(r"\b(own\s+account|between\s+my\s+accounts|my\s+other\s+account|my\s+savings\s+account)\b|சொந்தக்\s*கணக்கு|என்\s*கணக்குகளுக்குள்", folded):
+        movement_purpose, movement_direction = "OWN_TRANSFER", "UNKNOWN"
+    elif re.search(r"\b(personal|family\s+transfer|from\s+(?:my\s+)?family|family\s+sent|(?:sister|brother|mother|father|wife|husband)\s+sent|household\s+use)\b|குடும்பத்திலிருந்து|அனுப்பினார்கள்|அனுப்பினாங்க", folded):
+        movement_purpose = "PERSONAL_TRANSFER"
+        movement_direction = "IN" if re.search(r"\b(received|got|from\s+family|family\s+sent|sister\s+sent|brother\s+sent|mother\s+sent|father\s+sent)\b|அனுப்பினார்கள்|அனுப்பினாங்க", folded) else "OUT" if re.search(r"\b(sent|gave|to\s+family)\b", folded) else "UNKNOWN"
     if re.search(r"\b(correct|correction|change|wrong entry|திருத்தம்)\b", folded):
         result.intent = "propose_correction"
-    elif re.search(r"\b(refund|returned money|திருப்பி)\b", folded):
+    elif re.search(r"\b(refund|returned|return\s+money)\b|திருப்பி", folded):
         result.intent = "record_refund"
     elif re.search(r"\b(attach|add this as evidence|supporting receipt)\b", folded):
         result.intent = "attach_evidence"
     elif has_transfer:
         result.intent = "record_money_movement"
+        result.economic_purpose = movement_purpose
+        result.payment_direction = movement_direction
     elif has_expense:
         result.intent = "record_expense"
-    elif re.search(r"\b(advance|முன்பணம்)\b", folded):
+        result.economic_purpose = "BUSINESS_EXPENSE"
+        result.payment_direction = "OUT"
+    elif re.search(r"\b(advance|முன்பணம்)\b|before\s+(?:the\s+)?(?:work|job|order)\s+(?:starts?|begins?)", folded):
         result.intent = "record_advance"
+        result.economic_purpose = "ADVANCE"
+        result.payment_direction = "IN" if explicit_receipt else "UNKNOWN"
     elif has_work and explicit_receipt:
         result.intent = "record_work_and_payment"
     elif future or negated:
@@ -168,9 +234,22 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
     elif has_work:
         result.intent = "record_work"
     elif explicit_receipt:
-        result.intent = "record_payment"
+        # A generic receipt has no work attribution; leave it unclassified for review.
+        result.intent = "record_money_movement"
+        result.economic_purpose = "UNKNOWN"
+        result.payment_direction = "IN"
     else:
         result.intent = "unknown"
+
+    if result.intent in {"record_work", "record_work_and_payment", "record_receivable"}:
+        result.economic_purpose = "WORK_INCOME"
+        result.payment_direction = "IN" if explicit_receipt else "UNKNOWN"
+    elif result.intent == "record_payment":
+        # A generic credit has no established economic purpose; keep it unclassified for review.
+        result.economic_purpose = "UNKNOWN"
+        result.payment_direction = "IN" if explicit_receipt else "UNKNOWN"
+    elif result.intent == "record_refund":
+        result.economic_purpose = "REFUND"
 
     if has_work:
         result.matched_patterns.append("work_activity")
@@ -191,11 +270,23 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
     role_amounts: list[tuple[_Amount, str]] = []
     for amount in amounts:
         before = folded[max(0, amount.start - 36) : amount.start]
-        if re.search(r"\b(total|agreed|work\s+value|amount)\s*(?:of|is|was|:)?\s*$", before) or re.search(r"மொத்தம்\s*$", before):
-            role = "agreed"
-        elif re.search(r"\b(balance|remaining|owed)\s*(?:of|is|was|:)?\s*$", before):
+        after = folded[amount.end : min(len(folded), amount.end + 24)]
+        if re.match(r"\s*(?:remains?|remaining|owed)\b", after):
             role = "balance"
-        elif _method_near(folded, amount.start, amount.end) != "UNKNOWN" or re.search(r"\b(received|got|paid|gave)\b|கிடைத்த|வந்தது", before[-28:]):
+        elif re.search(r"\b(deduction|deductions|fee|fees|charge|charges)\s*(?:of|is|was|:)?\s*$", before) or "பிடித்தம்" in before[-16:]:
+            role = "adjustment"
+        elif (
+            re.match(r"\s*(?:total|gross|overall|value|work|job)\b", after)
+            or re.search(r"\b(total|gross|expected|estimated|agreed|work\s+value|amount)\s*(?:of|is|was|:)?\s*$", before)
+            or re.search(r"\b(work|job)\s+(?:was|worth|total)\s*$", before)
+            or (re.search(r"\b(remains?|remaining|balance)\s+from\s*$", before) and amount.paise > 0)
+            or re.search(r"மொத்த(?:ம்)?(?:\s+[\w\u0B80-\u0BFF]+)?\s*$", before)
+            or re.match(r"\s*மதிப்பு", after)
+        ):
+            role = "agreed"
+        elif re.search(r"\b(balance|remaining|remains|owed)\s*(?:of|is|was|:)?\s*$", before):
+            role = "balance"
+        elif _method_near(folded, amount.start, amount.end) != "UNKNOWN" or re.search(r"\b(received|got|paid|gave|kuduthanga|kidaichathu|vandhuchu|settle\w*)\b|கிடைத்த|கிடைச்சது|வந்தது|வந்துச்சு", before[-28:] + " " + after[:28]):
             role = "payment"
         else:
             role = "unresolved"
@@ -226,6 +317,9 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
                         amountPaise=amount.paise,
                         paymentMethod=_method_near(folded, amount.start, amount.end),
                         status=payment_status,
+                        direction="IN" if payment_status == "REPORTED_RECEIVED" else "UNKNOWN",
+                        economicPurpose=result.economic_purpose,
+                        claimKind="ADVANCE" if result.intent == "record_advance" else "RECEIPT",
                     )
                 )
     if negated and not result.payments:
