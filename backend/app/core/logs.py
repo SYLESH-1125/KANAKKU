@@ -2,7 +2,7 @@ import logging
 import re
 
 _LINK = re.compile(r"/c/[^?\s]+")
-_VERIFY = re.compile(r"(hub\.verify_token=)[^&\s]*")
+_VERIFY = re.compile(r"((?:hub[._-])verify[._-]token=)[^&\s]*", re.IGNORECASE)
 
 
 class HideLinks(logging.Filter):

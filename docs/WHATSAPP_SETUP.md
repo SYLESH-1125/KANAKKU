@@ -9,14 +9,14 @@ Updated: 2026-12-17.
 | Credentials and provider configuration | LOCAL_VERIFIED | Backend settings load the enabled provider and required credential fields. Secret values are never printed in the readiness output. |
 | Meta phone-number lookup | LIVE_VERIFIED | The configured phone-number ID was accepted by Graph API v25.0. |
 | Outbound API test | LIVE_VERIFIED | Meta accepted one `hello_world` template test message to the configured test recipient. This confirms API submission, not delivery or a reply. |
-| Webhook signature and verification logic | LOCAL_VERIFIED | `GET` verification and `POST` HMAC-SHA256 signature checks are covered by API tests. |
+| Webhook signature and verification logic | LIVE_VERIFIED | Meta's callback challenge succeeded and a real signed inbound `Hi` reached the handler. |
 | Restricted local webhook ingress | LOCAL_VERIFIED | `backend/app/whatsapp_ingress.py` accepts only the exact webhook GET/POST route, checks challenge/signature, caps payloads and forwards to the loopback API. |
 | Cloudflare Quick Tunnel | IMPLEMENTED_UNVERIFIED | Project-local Cloudflare-signed `cloudflared` installed at `.tools/cloudflared.exe`. The temporary public URL is produced at startup. |
-| Public inbound webhook | IMPLEMENTED_UNVERIFIED | Quick Tunnel is running. Meta callback verification/subscription and a real inbound message still require Meta dashboard action. This environment's DNS probe did not resolve the generated hostname, so public reachability is not yet verified. |
+| Public inbound webhook and bot reply | LIVE_VERIFIED | Meta callback verification succeeded; the user sent `Hi` and confirmed a generic unlinked bot reply. |
 | Canonical Stage 1 writes through WhatsApp | NOT_IMPLEMENTED | The existing linked text flow saves the legacy transaction/sync model. Do not link an account or confirm a financial save through WhatsApp until this adapter uses the canonical Stage 1 service. |
 | WhatsApp audio notes | NOT_IMPLEMENTED | The webhook does not route audio notes through the shared Whisper capture flow. |
 
-The local ignored `backend/.env` contains the configured secrets and non-secret Meta IDs. It is not tracked. Never print or share secret values. The provider is enabled in that local file; disabling it and restarting the backend turns the provider off.
+The local ignored `backend/.env` contains the configured secrets and non-secret Meta IDs. It is not tracked. Never print or share secret values. The provider is enabled in that local file; disabling it and restarting the backend turns the provider off. On 2026-12-18, the local webhook verify token was rotated after access-log exposure. Its latest value is not shown here; the already-verified Meta subscription continues to accept signed POST events, but a future GET re-verification requires the latest token.
 
 ## Callback endpoint
 
@@ -66,7 +66,7 @@ $env:PYTHONPATH = (Resolve-Path ".tools\site-packages").Path + ";" + (Resolve-Pa
 & "$root\.tools\python313\python.exe" -m uvicorn app.whatsapp_ingress:app --host 127.0.0.1 --port 8001 --no-access-log
 ```
 
-The ingress disables docs/OpenAPI, accepts only `/api/v1/whatsapp/webhook` with GET or POST, validates the Meta verify challenge or `X-Hub-Signature-256`, enforces a 1 MB body limit and forwards to the same API endpoint on `127.0.0.1:8000`. Other paths return 404. The backend verifies the forwarded request again.
+The ingress disables docs/OpenAPI, accepts only `/api/v1/whatsapp/webhook` with GET or POST, validates the Meta verify challenge or `X-Hub-Signature-256`, enforces a 1 MB body limit and forwards to the same API endpoint on `127.0.0.1:8000`. Other paths return 404. The backend verifies the forwarded request again. Access-log filtering redacts both dotted and underscored verify-token query spellings; ingress access logging is disabled.
 
 ## Start the temporary Cloudflare Quick Tunnel
 
@@ -85,7 +85,16 @@ Keep this process running and copy the `https://<random-words>.trycloudflare.com
 In Meta Developers for the configured app:
 
 1. Open **WhatsApp → Configuration → Webhooks** (label may vary by dashboard version).
-2. Set Callback URL to `https://operate-buck-stop-quote.trycloudflare.com/api/v1/whatsapp/webhook` and enter the existing `KANAKKU_WHATSAPP_VERIFY_TOKEN` as Verify Token.
+2. The callback is already verified. If Meta asks to verify it again after the local token rotation, set Callback URL to `https://operate-buck-stop-quote.trycloudflare.com/api/v1/whatsapp/webhook` and copy the current `KANAKKU_WHATSAPP_VERIFY_TOKEN` to the local clipboard without printing it:
+
+   ```powershell
+   $root = "C:\Users\SANJAY S\Downloads\kanakku"
+   $line = Get-Content "$root\backend\.env" | Where-Object { $_.StartsWith("KANAKKU_WHATSAPP_VERIFY_TOKEN=") } | Select-Object -First 1
+   if (-not $line) { throw "Webhook verify token is missing." }
+   $value = $line.Substring("KANAKKU_WHATSAPP_VERIFY_TOKEN=".Length)
+   Set-Clipboard -Value $value
+   Remove-Variable value, line
+   ```
 3. Verify and save the callback, then subscribe the WhatsApp `messages` field and confirm the app is subscribed to the WABA.
 4. From the configured test recipient (`+91 6382130143`), send only `Hi` to the configured test sender (`+1 555 634 8309`). Keep that WhatsApp sender unlinked to a KANAKKU worker. The expected result is a generic unlinked/help response and no financial record.
 5. Check the backend terminal for the webhook request. The route rejects unsigned POST payloads and invalid GET verification tokens.
@@ -117,8 +126,8 @@ Credentials remain backend-only. The test recipient must be an allowed recipient
 
 ## Limitations
 
-- Live inbound delivery remains unverified until the Quick Tunnel is running, Meta verifies/subscribes the callback, and a test `Hi` arrives.
-- The current Cloudflare connector established successfully, but this execution environment returned NXDOMAIN for the generated hostname; confirm it resolves from your browser/phone before entering the callback in Meta. The hostname may take time to propagate or may be affected by this environment's DNS.
+- Inbound callback verification and a test `Hi` with the generic bot response have been verified. A local database health check passed; the received event identifiers are persisted for deduplication.
+- Some replies were refused by Meta with error `131030`; the test recipient may not have been on the sender's allowed recipient list for all attempts.
 - Outbound acceptance verifies Graph API submission only; delivery status needs a status webhook or recipient confirmation.
 - The WhatsApp linked capture path currently saves the legacy transaction/sync model. It is not a canonical Stage 1 financial capture path.
 - Audio notes and a durable message queue are not implemented. A crash after the webhook returns HTTP 200 could lose the message; keep this integration on test traffic only.
