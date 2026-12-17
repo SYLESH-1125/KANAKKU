@@ -40,7 +40,7 @@ def test_committed_stage1_work_is_consumed_into_snapshot_and_evidence_actions(cl
     assert any(item["work_event_id"] == str(work_id) for item in graph_list.json())
     graph = client.get(f"/api/v1/stage2/graph/{work_id}", headers=headers)
     assert graph.status_code == 200, graph.text
-    assert {node["type"] for node in graph.json()["nodes"]} >= {"WORK_EVENT", "PAYMENT_CLAIM"}
+    assert {node["type"] for node in graph.json()["nodes"]} >= {"WORK_EVENT", "PAYMENT_CLAIM", "OCCUPATION", "INCOME_STREAM", "COUNTERPARTY"}
     assert any(edge["relationship"] == "ALLOCATED_PAYMENT" for edge in graph.json()["edges"])
     other_worker = client.get(f"/api/v1/stage2/graph/{work_id}", headers=log_in("+919876543218"))
     assert other_worker.status_code == 404

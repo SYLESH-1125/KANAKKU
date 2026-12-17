@@ -1,6 +1,6 @@
 # KANAKKU implementation progress
 
-Updated: 2026-12-18. Current implementation base: `94d28f1`; worker-scoped TrustGraph and response-triggered reassessment are included in this verified implementation slice.
+Updated: 2026-12-18. Current checkpoint: `fe5dfea`; the current follow-up extends TrustGraph nodes to configured occupation, income stream and saved counterparty records.
 
 ## Current completion matrix
 
@@ -19,11 +19,11 @@ Updated: 2026-12-18. Current implementation base: `94d28f1`; worker-scoped Trust
 | CSV history import | LOCAL_VERIFIED | Mobile now picks a CSV, validates required columns, previews rows and submits with a stable request ID. Backend persists row-level source observations and duplicate-safe batches; imported credits remain unclassified. Mobile classification remains a later action. |
 | Unified Income Inbox | PARTIAL / LOCAL_VERIFIED | Mobile Stage 2 inbox lists actionable findings and records versioned worker responses. It does not yet merge all legacy sync/receivable/import queues into one server query. |
 | Stage 2 reconciliation | MINIMUM ENGINE LOCAL_VERIFIED | Durable outbox consumer creates normalized observations, claim-scoped payment identities, relationships, OCR/customer findings, P/A/E-labeled limited support, actions and versioned snapshots. It is not a fraud engine and does not establish issuer-authenticated canonical payment identities. See `STAGE_2_TRUSTGRAPH.md`. |
-| Worker TrustGraph and clarification reassessment | LOCAL_VERIFIED | Worker-scoped graph endpoints return persisted assessed work, claims, OCR observations, findings and relationship explanations. Mobile lets a worker select saved work and inspect linked nodes. A version-checked Inbox response triggers reassessment, persists as separate response history in the snapshot/graph and emits an idempotent downstream update. API tests validate graph content, cross-worker 404, response persistence and event creation; mobile interaction test validates selection. No admin/reviewer cross-worker tooling. |
+| Worker TrustGraph and clarification reassessment | LOCAL_VERIFIED | Worker-scoped graph endpoints return persisted assessed work, configured occupation/income stream, payer when present, claims, OCR observations, findings, worker responses and relationship explanations. Mobile lets a worker select saved work and inspect linked nodes/edges. A version-checked Inbox response triggers reassessment, persists separately from the original claim and emits an idempotent downstream update. API tests validate graph content, cross-worker 404, response persistence and event creation; mobile interaction test validates selection. No admin/reviewer cross-worker tooling. |
 | RBI household assessment | API LOCAL_VERIFIED | Household/member/income/debt/expense declarations persist with consent checks; internal transfers and future financed activity are excluded from income totals. Deterministic microfinance screen covers threshold, repayment ratio and residual cash separately. Not lender approval. |
 | Stage 3 intelligence | LEGACY / PARTIAL | Existing insights/forecast/readiness use legacy mobile records, not reconciled Stage 1 claims. |
 | Stage 4 opportunities/passport | LEGACY / PARTIAL | Existing screens exist; consent-scoped canonical claim sharing and institutional response workflow are incomplete. |
-| Demo personas | IMPLEMENTED; ENHANCED | Arun has typed gross/incentive/deduction/net settlement; Ramesh milk lines carry unit rates. Persona aggregate seed totals were not reseeded in this pass. |
+| Demo personas | DATABASE TOTALS VERIFIED | Read-only query against the existing synthetic demo database found: Meena's four events (tailor+tutor) ₹5,250 work / ₹4,650 reported / ₹600 pending; Arun's two events ₹4,700 / ₹4,700 / ₹0; Ramesh's two events ₹2,500 / ₹1,700 / ₹800. No reset or reseed was run. Cash/UPI sub-totals and expense/source details were not part of this aggregate query. |
 | WhatsApp Cloud API | INBOUND/OUTBOUND LIVE VERIFIED; CANONICAL CAPTURE NOT IMPLEMENTED | Meta phone lookup and outbound `hello_world` succeeded. Meta verified the callback; a real `Hi` webhook arrived, was persisted, and the user confirmed a generic reply. Ingress is webhook-only and HMAC checked. Some additional replies returned Meta 131030. Financial writes remain legacy and must not be used. |
 
 ## Environment and model configuration
@@ -37,11 +37,11 @@ Updated: 2026-12-18. Current implementation base: `94d28f1`; worker-scoped Trust
 
 ## Verification from this pass
 
-- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **244 passed, 1 optional SOCKS dependency warning** in the latest run, including additive migrations, Stage 2 graph API content/worker isolation, database-security checks, consume/retry, CSV provenance, dairy discrepancy and RBI screening.
+- Full PostgreSQL-backed backend suite: `.tools/python313/python.exe -m pytest -q` — **244 passed, 1 optional SOCKS dependency warning** after the response-triggered reassessment and extended TrustGraph node changes, including API content/worker isolation, response history and downstream event persistence.
 - Stage 1 API lifecycle test: included in the suite; work, two payments, idempotent retry, later settlement, public acknowledgment and outbox assertions passed.
 - Ruff: `.tools/python313/python.exe -m ruff check app tests scripts` — **passed**.
 - Mobile TypeScript: `npm run typecheck` — **passed** after adding the TrustGraph view.
-- Mobile Jest: **31 suites, 253 tests passed**, including the new TrustGraph selection and relationship inspection test.
+- Mobile Jest: **31 suites, 253 tests passed**, including TrustGraph selection and relationship inspection.
 - Mobile Expo lint: **passed** after adding the TrustGraph view.
 - Offline Whisper initialization and one synthetic English TTS transcription — **passed**. PyAV 19 incompatibility was found and resolved with `av>=11,<19` (local version 18.1.1).
 - Ollama API connection and Gemma structured inference — **passed** on synthetic text. Rules retained the supported financial facts; worker confirmation is still required.

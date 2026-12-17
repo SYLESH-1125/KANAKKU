@@ -78,6 +78,7 @@ export function TrustGraphScreen() {
   }, [token]);
 
   const selectedEdges = graph?.edges.filter((edge) => edge.from_id === selected?.id || edge.to_id === selected?.id) ?? [];
+  const nodeLabel = (id: string) => graph?.nodes.find((node) => node.id === id)?.label ?? id;
 
   return (
     <StackScreen>
@@ -108,9 +109,8 @@ export function TrustGraphScreen() {
               <ThemedText variant="bodyStrong">Saved record map · version {graph.aggregate_version}</ThemedText>
               <ThemedText variant="small">{graph.nodes.length} records · {graph.edges.length} relationships · {graph.assessment_status.replaceAll('_', ' ')}</ThemedText>
               <View style={styles.nodes}>
-                {graph.nodes.map((node, index) => (
+                {graph.nodes.map((node) => (
                   <View key={node.id} style={styles.nodeColumn}>
-                    {index > 0 ? <ThemedText style={styles.connector}>↓</ThemedText> : null}
                     <Pressable
                       accessibilityRole="button"
                       accessibilityState={{ selected: selected?.id === node.id }}
@@ -124,6 +124,20 @@ export function TrustGraphScreen() {
                   </View>
                 ))}
               </View>
+            </Card>
+            <Card tone="plain">
+              <ThemedText variant="bodyStrong">Persisted relationships</ThemedText>
+              {graph.edges.map((edge, index) => (
+                <Pressable
+                  key={`${edge.from_id}-${edge.relationship}-${index}`}
+                  accessibilityRole="button"
+                  onPress={() => setSelected(graph.nodes.find((node) => node.id === edge.from_id) ?? null)}
+                  style={styles.edge}
+                >
+                  <ThemedText variant="small">{nodeLabel(edge.from_id)} → {edge.relationship.replaceAll('_', ' ')} → {nodeLabel(edge.to_id)}</ThemedText>
+                  <ThemedText variant="small">{edge.status ?? 'recorded'}</ThemedText>
+                </Pressable>
+              ))}
             </Card>
             {selected ? (
               <Card tone="yellow">
@@ -152,9 +166,8 @@ const useStyles = makeStyles((colors) => ({
   content: { gap: spacing.md },
   works: { gap: spacing.xs },
   workChoice: { gap: spacing.xs, padding: spacing.md, borderWidth: 1, borderColor: colors.line, borderRadius: 14 },
-  nodes: { gap: spacing.xs },
-  nodeColumn: { alignItems: 'center', gap: spacing.xs },
-  connector: { color: colors.brand },
-  node: { width: '100%', gap: 2, padding: spacing.sm, borderWidth: 1, borderColor: colors.line, borderRadius: 12 },
+  nodes: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  nodeColumn: { width: '48%' },
+  node: { minHeight: 96, gap: 2, padding: spacing.sm, borderWidth: 1, borderColor: colors.line, borderRadius: 12 },
   edge: { gap: 2, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.xs },
 }));

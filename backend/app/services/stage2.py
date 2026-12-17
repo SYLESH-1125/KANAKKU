@@ -766,15 +766,18 @@ def list_graph_work(connection: Connection, worker: UUID) -> list[dict[str, Any]
 def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[str, Any] | None:
     """Build a review graph from persisted Stage 1 claims and Stage 2 records."""
     row = connection.execute(
-        """select a.snapshot from stage2_assessments a
+        """select a.snapshot,w.income_stream_id,i.occupation_code,i.label,w.counterparty_id,c.display_name
+           from stage2_assessments a
            join work_events w on w.worker_id=a.worker_id and w.id=a.aggregate_id
+           join income_streams i on i.worker_id=w.worker_id and i.id=w.income_stream_id
+           left join counterparties c on c.worker_id=w.worker_id and c.id=w.counterparty_id
            where a.worker_id=%s and a.aggregate_type='WORK_EVENT' and a.aggregate_id=%s
            order by a.aggregate_version desc,a.created_at desc limit 1""",
         (worker, work_id),
     ).fetchone()
     if row is None:
         return None
-    snapshot = row[0]
+    snapshot, stream_id, occupation_code, stream_label, work_counterparty_id, work_counterparty_name = row
     nodes: dict[str, dict[str, Any]] = {}
     edges: list[dict[str, Any]] = []
 
@@ -784,6 +787,27 @@ def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[
     add_node(str(work_id), "WORK_EVENT", f"{snapshot.get('occupation') or 'Work'} activity",
              f"Work value: {snapshot.get('work_value_paise') if snapshot.get('work_value_paise') is not None else 'unknown'} paise",
              snapshot.get("completion_status"))
+    occupation_id = f"occupation:{occupation_code}"
+    stream_node_id = f"income-stream:{stream_id}"
+    add_node(occupation_id, "OCCUPATION", str(occupation_code).replace("_", " "), "Occupation template for this income stream", "CONFIGURED")
+    add_node(stream_node_id, "INCOME_STREAM", stream_label, "Worker-configured income stream", "ACTIVE")
+    edges.append({"from_id": str(work_id), "relationship": "RECORDED_UNDER", "to_id": stream_node_id,
+                  "status": "PERSISTED", "explanation": "The work event belongs to this worker income stream."})
+    edges.append({"from_id": stream_node_id, "relationship": "USES_OCCUPATION", "to_id": occupation_id,
+                  "status": "CONFIGURED", "explanation": "The income stream uses this occupation template."})
+    if work_counterparty_id:
+        payer_id = str(work_counterparty_id)
+        add_node(payer_id, "COUNTERPARTY", work_counterparty_name or "Payer", "Saved counterparty on the work event", "WORKER_RECORDED")
+        edges.append({"from_id": payer_id, "relationship": "ASSOCIATED_WITH", "to_id": str(work_id),
+                      "status": "WORKER_REPORTED", "explanation": "The worker associated this payer with the work record."})
+    payment_ids = [UUID(str(p["claim_id"])) for p in snapshot.get("payment_claims", [])]
+    payment_parties = connection.execute(
+        """select p.id,p.counterparty_id,c.display_name from payment_claims p
+           left join counterparties c on c.worker_id=p.worker_id and c.id=p.counterparty_id
+           where p.worker_id=%s and p.id=any(%s)""",
+        (worker, payment_ids),
+    ).fetchall() if payment_ids else []
+    party_by_payment = {str(p[0]): (str(p[1]) if p[1] else None, p[2]) for p in payment_parties}
     for payment in snapshot.get("payment_claims", []):
         payment_id = str(payment["claim_id"])
         amount = payment.get("claim_amount_paise")
@@ -792,6 +816,11 @@ def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[
                  payment.get("status"))
         edges.append({"from_id": str(work_id), "relationship": "ALLOCATED_PAYMENT", "to_id": payment_id,
                       "status": "STAGE1_CLAIM", "explanation": "This worker-reported payment is allocated to the work record."})
+        payer_id, payer_name = party_by_payment.get(payment_id, (None, None))
+        if payer_id:
+            add_node(payer_id, "COUNTERPARTY", payer_name or "Payer", "Saved payment counterparty", "WORKER_RECORDED")
+            edges.append({"from_id": payer_id, "relationship": "REPORTED_PAYER", "to_id": payment_id,
+                          "status": "WORKER_REPORTED", "explanation": "Payer identity is a worker-supplied association."})
         source_id = payment.get("source_observation_id")
         if source_id:
             source_id = str(source_id)
