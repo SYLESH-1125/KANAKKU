@@ -1,4 +1,4 @@
-import { request } from './client';
+import { ApiError, request } from './client';
 import { apiBaseUrl } from './base-url';
 
 export type OccupationTemplate = {
@@ -131,6 +131,14 @@ export type EvidenceAttachResult = {
   targetId: string;
   claimVersion: number;
   outboxEventId: string;
+};
+
+export type CsvImportResult = {
+  importBatchId: string;
+  sourceFilename: string;
+  rowCount: number;
+  status: 'NEEDS_REVIEW';
+  observationIds: string[];
 };
 
 export type ConfirmationLink = { requestId: string; path: string; expiresAt: string };
@@ -290,3 +298,40 @@ export const createConfirmationLink = (token: string, workEventId: string, langu
 
 export const getConfirmationStatus = (token: string, workEventId: string) =>
   request<ConfirmationStatus>(`/stage1/work-events/${workEventId}/confirmation-status`, { token });
+
+export async function importCsvHistory(
+  token: string,
+  clientRequestId: string,
+  uri: string,
+  fileName: string,
+  mimeType?: string | null
+): Promise<CsvImportResult> {
+  const form = new FormData();
+  form.append('file', {
+    uri,
+    name: fileName,
+    type: mimeType || 'text/csv',
+  } as unknown as Blob);
+  form.append('client_request_id', clientRequestId);
+  form.append('source_name', fileName);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 60_000);
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl()}/stage1/imports/csv`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+      signal: controller.signal,
+    });
+  } catch {
+    throw new ApiError('OFFLINE');
+  } finally {
+    clearTimeout(timer);
+  }
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(typeof body?.error?.code === 'string' ? body.error.code : 'CSV_IMPORT_FAILED', response.status);
+  }
+  return body as CsvImportResult;
+}

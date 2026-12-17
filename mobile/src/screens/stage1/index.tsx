@@ -421,6 +421,7 @@ export function Stage1Capture() {
       <ThemedText>{t('stage1Intro')}</ThemedText>
       {streamId ? <VoiceCapture token={token} language={language} incomeStreamId={streamId} onUseDraft={useVoiceDraft} /> : null}
       <Button variant="secondary" title="Record an expense or money movement" onPress={() => router.push('/stage1-other')} />
+      <Button variant="quiet" title="Import past records (CSV)" onPress={() => router.push('/stage1-import')} />
       <ThemedText variant="heading">{t('stage1Occupation')}</ThemedText>
       {streams.length > 0 ? (
         <Chips
