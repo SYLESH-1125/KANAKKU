@@ -1,6 +1,6 @@
 # KANAKKU implementation progress
 
-Updated: 2026-12-18. Current checkpoint: `fe5dfea`; the current follow-up extends TrustGraph nodes to configured occupation, income stream and saved counterparty records.
+Updated: 2026-12-18. Current checkpoint: `cfeda8d`; worker TrustGraph includes configured occupation, income stream and saved counterparty records.
 
 ## Current completion matrix
 
