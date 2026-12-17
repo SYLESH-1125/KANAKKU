@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { Pressable, TextInput, View } from 'react-native';
 
-import { getTrustGraph, getTrustGraphWork, type GraphWork, type TrustGraph, type TrustGraphNode } from '@/api/stage2';
+import { getHouseholdTrustGraph, getTrustGraph, getTrustGraphWork, getWorkerTrustGraph, rejectPaymentMatch, type GraphWork, type TrustGraph, type TrustGraphNode } from '@/api/stage2';
 import { useSession } from '@/account/session';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
@@ -9,18 +10,27 @@ import { StackScreen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { makeStyles, spacing, useColors } from '@/theme';
 
-const money = (paise: number | null) => paise === null ? 'Unknown' : `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+import { TrustGraphCanvas } from './trust-graph-canvas';
+
+const money = (paise: number | null | undefined) => paise == null ? 'Unknown' : `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 export function TrustGraphScreen() {
+  const { workId: requestedWorkId } = useLocalSearchParams<{ workId?: string }>();
   const styles = useStyles();
   const colors = useColors();
   const token = useSession((state) => state.session)?.token;
   const [works, setWorks] = useState<GraphWork[]>([]);
   const [workId, setWorkId] = useState('');
+  const [scope, setScope] = useState<'transaction' | 'worker' | 'household'>('transaction');
   const [graph, setGraph] = useState<TrustGraph | null>(null);
   const [selected, setSelected] = useState<TrustGraphNode | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const [search, setSearch] = useState('');
+  const [occupationFilter, setOccupationFilter] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'settled' | 'unknown'>('all');
+  const [matchReason, setMatchReason] = useState('');
 
   const loadGraph = useCallback(async (id: string) => {
     if (!token || !id) return;
@@ -38,6 +48,25 @@ export function TrustGraphScreen() {
     }
   }, [token]);
 
+  const changeScope = useCallback(async (next: 'transaction' | 'worker' | 'household') => {
+    if (!token) return;
+    setScope(next);
+    if (next === 'transaction') {
+      if (workId) await loadGraph(workId);
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = next === 'worker' ? await getWorkerTrustGraph(token) : await getHouseholdTrustGraph(token);
+      setGraph(result);
+      setSelected(result.nodes[0] ?? null);
+      setProblem('');
+    } catch {
+      setGraph(null);
+      setProblem(next === 'household' ? 'No saved household assessment is available.' : 'Could not load worker relationships.');
+    } finally { setBusy(false); }
+  }, [loadGraph, token, workId]);
+
   const refresh = useCallback(async () => {
     if (!token) return;
     setBusy(true);
@@ -47,14 +76,15 @@ export function TrustGraphScreen() {
       setProblem('');
       const chosen = rows.some((row) => row.work_event_id === workId) ? workId : rows[0]?.work_event_id ?? '';
       setWorkId(chosen);
-      if (chosen) await loadGraph(chosen);
+      if (scope === 'transaction' && chosen) await loadGraph(chosen);
+      else if (scope === 'worker' || scope === 'household') await changeScope(scope);
       else setGraph(null);
     } catch {
       setProblem('Could not load saved work assessments. Your financial records are unchanged.');
     } finally {
       setBusy(false);
     }
-  }, [loadGraph, token, workId]);
+  }, [changeScope, loadGraph, scope, token, workId]);
 
   useEffect(() => {
     if (!token) return;
@@ -62,7 +92,7 @@ export function TrustGraphScreen() {
     void getTrustGraphWork(token).then(async (rows) => {
       if (!active) return;
       setWorks(rows);
-      const firstId = rows[0]?.work_event_id ?? '';
+      const firstId = rows.find((row) => row.work_event_id === requestedWorkId)?.work_event_id ?? rows[0]?.work_event_id ?? '';
       setWorkId(firstId);
       if (firstId) {
         const result = await getTrustGraph(token, firstId);
@@ -75,10 +105,32 @@ export function TrustGraphScreen() {
       if (active) setProblem('Could not load saved work assessments. Your financial records are unchanged.');
     });
     return () => { active = false; };
-  }, [token]);
+  }, [requestedWorkId, token]);
 
   const selectedEdges = graph?.edges.filter((edge) => edge.from_id === selected?.id || edge.to_id === selected?.id) ?? [];
-  const nodeLabel = (id: string) => graph?.nodes.find((node) => node.id === id)?.label ?? id;
+  const matchedIdentity = selected?.type === 'SOURCE_OBSERVATION' && selected.label.startsWith('CSV')
+    ? selectedEdges.find((edge) => edge.from_id === selected.id && edge.relationship === 'REPRESENTS')?.to_id : undefined;
+  const disputeMatch = async () => {
+    if (!token || !selected || !matchedIdentity || matchReason.trim().length < 5) return;
+    setBusy(true);
+    try {
+      await rejectPaymentMatch(token, matchedIdentity, selected.id, matchReason.trim());
+      setMatchReason('');
+      if (scope === 'transaction') await loadGraph(workId);
+      else await changeScope(scope);
+    } catch {
+      setProblem('The match decision was not confirmed. Refresh and try again.');
+    } finally { setBusy(false); }
+  };
+  const filteredWorks = works.filter((work) => {
+    if (search && !`${work.occupation} ${work.work_date} ${work.work_event_id}`.toLowerCase().includes(search.toLowerCase())) return false;
+    if (occupationFilter && !(work.occupation ?? '').toLowerCase().includes(occupationFilter.toLowerCase())) return false;
+    if (dateFilter && !(work.work_date ?? '').startsWith(dateFilter)) return false;
+    if (statusFilter === 'pending' && !(work.outstanding_paise !== null && work.outstanding_paise > 0)) return false;
+    if (statusFilter === 'settled' && work.outstanding_paise !== 0) return false;
+    if (statusFilter === 'unknown' && work.outstanding_paise !== null) return false;
+    return true;
+  });
 
   return (
     <StackScreen>
@@ -88,8 +140,25 @@ export function TrustGraphScreen() {
         {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
         {!token ? <ThemedText>Sign in to view your saved records.</ThemedText> : null}
         {token && !busy && works.length === 0 ? <ThemedText>No assessed work records are available yet.</ThemedText> : null}
-        <View style={styles.works}>
-          {works.map((work) => (
+        <View style={styles.scopes}>
+          <Button variant="secondary" title="Transaction" onPress={() => void changeScope('transaction')} />
+          <Button variant="secondary" title="Worker" onPress={() => void changeScope('worker')} />
+          <Button variant="secondary" title="Household" onPress={() => void changeScope('household')} />
+        </View>
+        {scope === 'transaction' ? <View style={styles.works}>
+          <TextInput accessibilityLabel="Search financial history" placeholder="Search work or occupation" value={search} onChangeText={setSearch} style={styles.filter} />
+          <View style={styles.scopes}>
+            <TextInput accessibilityLabel="Filter occupation" placeholder="Occupation" value={occupationFilter} onChangeText={setOccupationFilter} style={styles.filterShort} />
+            <TextInput accessibilityLabel="Filter date" placeholder="Date YYYY-MM-DD" value={dateFilter} onChangeText={setDateFilter} style={styles.filterShort} />
+          </View>
+          <View style={styles.scopes}>
+            {(['all', 'pending', 'settled', 'unknown'] as const).map((value) =>
+              <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: statusFilter === value }}
+                onPress={() => setStatusFilter(value)} style={[styles.statusChoice, statusFilter === value && { borderColor: colors.brand, backgroundColor: colors.lime }]}>
+                <ThemedText variant="small">{value}</ThemedText>
+              </Pressable>)}
+          </View>
+          {filteredWorks.map((work) => (
             <Pressable
               key={work.work_event_id}
               accessibilityRole="button"
@@ -98,46 +167,16 @@ export function TrustGraphScreen() {
               style={[styles.workChoice, work.work_event_id === workId && { borderColor: colors.brand, backgroundColor: colors.lime }]}
             >
               <ThemedText variant="bodyStrong">{work.occupation ?? 'Work'} · {money(work.reported_received_paise)} received</ThemedText>
-              <ThemedText variant="small">Work value {money(work.work_value_paise)} · {work.work_date ?? 'date unknown'} · v{work.aggregate_version}</ThemedText>
+              <ThemedText variant="small">Work {money(work.work_value_paise)} · pending {money(work.outstanding_paise)} · {work.work_date ?? 'date unknown'} · v{work.aggregate_version}</ThemedText>
             </Pressable>
           ))}
-        </View>
+        </View> : null}
         {busy && !graph ? <ThemedText>Loading saved relationships…</ThemedText> : null}
         {graph ? (
           <>
             <Card tone="plain">
-              <ThemedText variant="bodyStrong">Saved record map · version {graph.aggregate_version}</ThemedText>
               <ThemedText variant="small">{graph.nodes.length} records · {graph.edges.length} relationships · {graph.assessment_status.replaceAll('_', ' ')}</ThemedText>
-              <View style={styles.nodes}>
-                {graph.nodes.map((node) => (
-                  <View key={node.id} style={styles.nodeColumn}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: selected?.id === node.id }}
-                      onPress={() => setSelected(node)}
-                      style={[styles.node, selected?.id === node.id && { borderColor: colors.brand, backgroundColor: colors.sky }]}
-                    >
-                      <ThemedText variant="small">{node.type.replaceAll('_', ' ')}</ThemedText>
-                      <ThemedText variant="bodyStrong">{node.label}</ThemedText>
-                      {node.status ? <ThemedText variant="small">{node.status.replaceAll('_', ' ')}</ThemedText> : null}
-                    </Pressable>
-                  </View>
-                ))}
-              </View>
-            </Card>
-            <Card tone="plain">
-              <ThemedText variant="bodyStrong">Persisted relationships</ThemedText>
-              {graph.edges.map((edge, index) => (
-                <Pressable
-                  key={`${edge.from_id}-${edge.relationship}-${index}`}
-                  accessibilityRole="button"
-                  onPress={() => setSelected(graph.nodes.find((node) => node.id === edge.from_id) ?? null)}
-                  style={styles.edge}
-                >
-                  <ThemedText variant="small">{nodeLabel(edge.from_id)} → {edge.relationship.replaceAll('_', ' ')} → {nodeLabel(edge.to_id)}</ThemedText>
-                  <ThemedText variant="small">{edge.status ?? 'recorded'}</ThemedText>
-                </Pressable>
-              ))}
+              <TrustGraphCanvas graph={graph} selected={selected} onSelect={setSelected} />
             </Card>
             {selected ? (
               <Card tone="yellow">
@@ -151,6 +190,14 @@ export function TrustGraphScreen() {
                     {edge.explanation ? <ThemedText variant="small">{edge.explanation}</ThemedText> : null}
                   </View>
                 )) : <ThemedText variant="small">No persisted relationship is attached to this node yet.</ThemedText>}
+                {selected.type === 'INTEGRITY_FINDING' ? <Button variant="secondary" title="Review action in Income Inbox" onPress={() => router.push('/stage2')} /> : null}
+                {matchedIdentity ? <>
+                  <ThemedText variant="small">If this imported row describes another movement, explain why. The original row and claim will remain in history.</ThemedText>
+                  <TextInput accessibilityLabel="Reason this payment match is wrong" placeholder="Why is this match wrong?" value={matchReason}
+                    onChangeText={setMatchReason} style={styles.filter} maxLength={500} />
+                  <Button variant="secondary" title="Reject this match" onPress={() => void disputeMatch()}
+                    disabled={matchReason.trim().length < 5 || busy} />
+                </> : null}
               </Card>
             ) : null}
             {graph.limitations.map((item) => <ThemedText key={item} variant="small">• {item}</ThemedText>)}
@@ -165,9 +212,10 @@ export function TrustGraphScreen() {
 const useStyles = makeStyles((colors) => ({
   content: { gap: spacing.md },
   works: { gap: spacing.xs },
+  scopes: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  filter: { borderWidth: 1, borderColor: '#98A2B3', borderRadius: 8, padding: spacing.sm, color: '#101828' },
+  filterShort: { flexGrow: 1, minWidth: 130, borderWidth: 1, borderColor: '#98A2B3', borderRadius: 8, padding: spacing.sm, color: '#101828' },
+  statusChoice: { borderWidth: 1, borderColor: '#98A2B3', borderRadius: 8, padding: spacing.xs },
   workChoice: { gap: spacing.xs, padding: spacing.md, borderWidth: 1, borderColor: colors.line, borderRadius: 14 },
-  nodes: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  nodeColumn: { width: '48%' },
-  node: { minHeight: 96, gap: 2, padding: spacing.sm, borderWidth: 1, borderColor: colors.line, borderRadius: 12 },
   edge: { gap: 2, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.xs },
 }));

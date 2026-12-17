@@ -61,6 +61,11 @@ class InboxActionResponse(Model):
     note: str | None = Field(default=None, max_length=500)
 
 
+class RejectPaymentMatch(Model):
+    observation_id: UUID
+    note: str = Field(min_length=1, max_length=500)
+
+
 @router.get("/work-events/{work_id}/snapshot")
 def get_snapshot(work_id: UUID, db: Db, worker: Worker) -> dict[str, Any]:
     if db.execute("select 1 from work_events where worker_id=%s and id=%s", (worker, work_id)).fetchone() is None:
@@ -106,6 +111,14 @@ def get_outbox_status(db: Db, worker: Worker) -> list[dict[str, Any]]:
     return stage2.list_outbox_status(db,worker)
 
 
+@router.post("/payment-matches/{identity_id}/reject")
+def reject_payment_match(identity_id: UUID, body: RejectPaymentMatch, db: Db, worker: Worker) -> dict[str, Any]:
+    try:
+        return stage2.reject_payment_match(db, worker, identity_id, body.observation_id, body.note)
+    except ValueError as error:
+        raise Problem(404, "PAYMENT_MATCH_NOT_FOUND", str(error)) from error
+
+
 @router.get("/relationships/{aggregate_id}")
 def get_relationships(aggregate_id: UUID, db: Db, worker: Worker) -> list[dict[str, Any]]:
     return stage2.list_relationships(db,worker,aggregate_id)
@@ -119,6 +132,19 @@ def get_graph_work(db: Db, worker: Worker) -> list[dict[str, Any]]:
 @router.get("/financial-profile")
 def get_financial_profile(db: Db, worker: Worker) -> dict[str, Any]:
     return stage2.financial_profile_snapshot(db, worker)
+
+
+@router.get("/graph/worker")
+def get_worker_graph(db: Db, worker: Worker) -> dict[str, Any]:
+    return stage2.graph_for_worker(db, worker)
+
+
+@router.get("/graph/household")
+def get_household_graph(db: Db, worker: Worker) -> dict[str, Any]:
+    result = stage2.graph_for_household(db, worker)
+    if result is None:
+        raise Problem(404, "HOUSEHOLD_NOT_FOUND", "No household assessment is available.")
+    return result
 
 
 @router.get("/graph/{work_id}")

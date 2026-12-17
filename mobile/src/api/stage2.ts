@@ -7,6 +7,8 @@ export type InboxAction = {
   source_stage: string;
   related_type: string;
   related_id: string;
+  work_event_id: string | null;
+  target_claim_version?: number | null;
   related_version: number;
   action_type: string;
   reason_code: string;
@@ -24,6 +26,7 @@ export type GraphWork = {
   work_date: string | null;
   work_value_paise: number | null;
   reported_received_paise: number | null;
+  outstanding_paise: number | null;
   assessment_status: string | null;
   aggregate_version: number;
 };
@@ -70,6 +73,9 @@ export type ReconciledFinancialProfile = {
   established_canonical_receipts_paise: number;
   established_canonical_payment_count: number;
   unresolved_payment_identity_count: number;
+  unresolved_reported_claims_paise: number;
+  payment_identities: { id: string; status: string; amount_paise: number | null; matching_basis: string;
+    payment_claim_ids: string[]; observation_count: number }[];
   platform_gross_earnings_paise: number;
   platform_deductions_paise: number;
   platform_net_settlement_paise: number;
@@ -105,6 +111,14 @@ export const getTrustGraphWork = (token: string) => request<GraphWork[]>('/stage
 
 export const getTrustGraph = (token: string, workId: string) =>
   request<TrustGraph>(`/stage2/graph/${workId}`, { token });
+
+export const getWorkerTrustGraph = (token: string) => request<TrustGraph>('/stage2/graph/worker', { token });
+export const getHouseholdTrustGraph = (token: string) => request<TrustGraph>('/stage2/graph/household', { token });
+
+export const rejectPaymentMatch = (token: string, identityId: string, observationId: string, note: string) =>
+  request<{ status: 'REJECTED'; idempotent: boolean }>(`/stage2/payment-matches/${identityId}/reject`, {
+    token, method: 'POST', json: { observationId, note },
+  });
 
 export const getReconciledFinancialProfile = (token: string) =>
   request<ReconciledFinancialProfile>('/stage2/financial-profile', { token });

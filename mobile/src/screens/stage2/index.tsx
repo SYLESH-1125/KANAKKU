@@ -81,6 +81,12 @@ export function Stage2Inbox() {
             <ThemedText variant="small">
               {action.related_type.replaceAll('_', ' ')} · version {action.related_version} · {action.source_stage}
             </ThemedText>
+            {action.work_event_id ? <Button variant="secondary" title="Inspect affected transaction" onPress={() => router.push({ pathname: '/stage2-graph', params: { workId: action.work_event_id! } })} /> : null}
+            {action.work_event_id && (action.related_type === 'PAYMENT_CLAIM' || action.related_type === 'WORK_EVENT') ?
+              <Button variant="quiet" title="Attach supporting receipt" onPress={() => router.push({ pathname: '/stage2-evidence', params: {
+                workId: action.work_event_id!, claimId: action.related_type === 'PAYMENT_CLAIM' ? action.related_id : '',
+                claimVersion: String(action.related_type === 'PAYMENT_CLAIM' ? action.target_claim_version ?? 0 : action.related_version),
+              } })} /> : null}
             <View style={styles.options}>
               {options.map(({ choice, label }) => (
                 <Button

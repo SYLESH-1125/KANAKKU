@@ -13,6 +13,7 @@ export const occupations = [
   'FREELANCER',
   'TUTOR',
   'DELIVERY',
+  'CONSTRUCTION',
   'SHG',
   'OTHER_WORK',
 ] as const;

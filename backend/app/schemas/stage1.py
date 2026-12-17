@@ -27,7 +27,7 @@ class Template(Model):
 
 
 class IncomeStreamCreate(Model):
-    occupation_code: Literal["TAILOR", "DELIVERY", "DAIRY", "TUTOR", "FREELANCER", "SHG", "OTHER_WORK"]
+    occupation_code: Literal["TAILOR", "DELIVERY", "DAIRY", "TUTOR", "FREELANCER", "CONSTRUCTION", "SHG", "OTHER_WORK"]
     label: ShortLabel
 
 

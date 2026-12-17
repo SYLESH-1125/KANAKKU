@@ -30,7 +30,7 @@ def test_local_provider_failure_keeps_rules_candidate_for_manual_review(monkeypa
     monkeypatch.setattr(ai_interpretation, "interpret_with_ollama", unavailable)
     settings = Settings(_env_file=None, enable_groq=False, enable_ollama=True)
     candidate, provider, fallback, raw, issues, model_used = asyncio.run(
-        ai_interpretation.interpret_text("Lakshmi alteration work for 500", settings)
+        ai_interpretation.interpret_text("Did some work for 500", settings)
     )
     assert provider == "RULES"
     assert fallback == "provider_unavailable"

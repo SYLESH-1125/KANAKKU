@@ -73,6 +73,8 @@ $env:HF_HOME = Join-Path $root '.tools\huggingface'
 
 The API includes worker-scoped Stage 2 snapshot and action endpoints. Use the synthetic worker fixtures only in the configured development/test database. The RBI household screen is informational and does not approve credit. See `docs/STAGE_2_TRUSTGRAPH.md` for endpoint details and the supported source/assessment boundaries.
 
+For the isolated synthetic demo database, enable `KANAKKU_DEMO_MODE=true` in a terminal, then run `& "$(Resolve-Path ..\.tools\python313\python.exe)" -m scripts.seed_stage1_demo` from `backend` with the project `PYTHONPATH` above. Re-running the seed leaves existing demo accounts unchanged. `-m scripts.seed_stage1_demo --enrich` idempotently adds the watermarked receipt observations, bank CSV observation, mismatch case and household fixture to an older demo seed without changing financial totals. Use `--reset` only when intentionally rebuilding *synthetic* accounts in a disposable demo database; it deletes those accounts and their demo attachments. The app's Stage 1 save result links to the transaction TrustGraph and Income Inbox. Stage 2 also exposes `/api/v1/stage2/financial-profile` and authenticated transaction, worker and household graph routes.
+
 ### Use the project-local Python supplied for this workspace
 
 From `backend`, the extracted Python can use the already installed project venv packages without changing global Python:
@@ -92,18 +94,19 @@ $env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-P
 
 ## Local voice and language models
 
-Manual capture remains available when inference is disabled. The user reports the dependencies and model caches below are already installed; do not download them again.
+Manual capture remains available when inference is disabled. This workspace already has the model caches; teammates on another laptop need a one-time local model download.
 
-From `backend`, install the pinned local speech and matching dependencies into the backend-local package directory:
+For a fresh laptop, the `requirements-dev.txt` installation above already includes the pinned speech and matching packages. The following project-local command is only for this existing workspace if those packages are missing:
 
 ```powershell
 ..\.tools\python313\python.exe -m pip install --target .tools\site-packages faster-whisper==1.2.1 rapidfuzz==3.14.7
 ```
 
-From `mobile`, install Expo's version-compatible audio recorder:
+The existing `mobile/package-lock.json` already includes Expo Audio; `npm ci` installs it. For a fresh local Ollama installation, pull the two configured models once:
 
 ```powershell
-npx expo install expo-audio
+ollama pull gemma4:e4b
+ollama pull qwen3.5:4b
 ```
 
 Verify the already installed Ollama service and selected model:
@@ -124,6 +127,16 @@ $env:HF_HOME = (Resolve-Path ..\.tools\huggingface).Path
 ```
 
 This verifies only cached model resolution, not audio transcription quality. Follow the audio test protocol before claiming voice capture was end-to-end verified.
+
+On a teammate's fresh laptop, create the cache before the first voice request. From `backend`, after installing `requirements-dev.txt`:
+
+```powershell
+New-Item -ItemType Directory -Force ..\.tools\huggingface\hub | Out-Null
+$env:HF_HOME = (Resolve-Path ..\.tools\huggingface).Path
+.venv\Scripts\python -c "from faster_whisper.utils import download_model; download_model('small', local_files_only=False, cache_dir='../.tools/huggingface/hub')"
+```
+
+Then keep `KANAKKU_ASR_LOCAL_FILES_ONLY=true` in `backend/.env` so the demo uses the cached multilingual model. On this supplied workspace, use `..\.tools\python313\python.exe` and the `PYTHONPATH` shown earlier instead of `.venv\Scripts\python`.
 
 ## Not included
 

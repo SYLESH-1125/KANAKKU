@@ -21,7 +21,7 @@ The consumer uses PostgreSQL `FOR UPDATE SKIP LOCKED`, transactional writes, eve
 
 ## Migrations and principal tables
 
-Additive migrations `0012`–`0018` add normalized source/evidence observations, payment identity and claim links, relationships, findings, versioned snapshots, inbox actions/responses, household declarations, bounded cash-origin proposals, platform settlement components, dairy unit rates and RLS for subsequently created tables. Existing Stage 1 rows remain in place.
+Additive migrations `0012`–`0021` add normalized source/evidence observations, payment identity and claim links, relationships, findings, versioned snapshots, inbox actions/responses, household declarations, bounded cash-origin proposals, platform settlement components, dairy unit rates, construction services, match rejection state and RLS for subsequently created tables. Existing Stage 1 rows remain in place.
 
 | Concern | Tables |
 |---|---|
@@ -31,7 +31,9 @@ Additive migrations `0012`–`0018` add normalized source/evidence observations,
 | Delivery and output | `stage2_outbox_events`, `stage2_assessments` |
 | Household | `household_profiles`, `household_members`, `household_income_declarations`, `household_debt_declarations`, `household_expense_declarations` |
 
-`stage2_payment_identities` are Stage 2 stable identities, but not issuer-verified canonical payment IDs. Worker-entered references can create candidates; equal amount/date alone never merges payments. Candidate matches remain unresolved until a source with appropriate scope is integrated.
+`stage2_payment_identities` identify reported movements, not issuer-verified payments. An OCR receipt attached to a specific payment claim and an imported CSV row can establish one reported movement when reference, amount, incoming direction and successful receipt context agree. The user-supplied sources retain limited assurance. Equal amount/date alone never merges payments; competing claims with one reference remain possible matches.
+
+`POST /api/v1/stage2/payment-matches/{identity_id}/reject` lets the worker reject an imported CSV-to-payment relationship. The original observation and relationship remain inspectable with `REJECTED` state; reassessment removes the established amount while preserving the reported claim. Repeating the rejection is idempotent. The mobile TrustGraph offers this action on a matched CSV node with a written reason.
 
 ## Events and processing
 
@@ -66,7 +68,7 @@ On evidence attachment, the worker loads the protected file, runs the existing R
 
 ## Reconciliation output and API
 
-`GET /api/v1/stage2/work-events/{work_event_id}/snapshot` returns the latest worker-authorized, aggregate-versioned JSON snapshot. It contains work value, received and pending values, payment claim and identity references, source/evidence observations, P/A/E dimensions, limitations, open findings, separate expenses and platform settlement components. New assessments upsert by `(worker_id, aggregate_type, aggregate_id, aggregate_version)` and emit a deterministic `financial.reconciliation.updated` event. `GET /api/v1/stage2/graph` lists the authenticated worker's assessed work; `GET /api/v1/stage2/graph/{work_event_id}` returns the selected work's persisted Stage 1/2 records and typed relationships for inspection, including configured occupation/income stream and saved payer when present. The mobile TrustGraph screen reads these routes, allows selecting a work item and inspecting its real node records and persisted relationship explanations. It does not draw assumed connections or label claims as verified.
+`GET /api/v1/stage2/work-events/{work_event_id}/snapshot` returns the latest worker-authorized, aggregate-versioned JSON snapshot. It contains work value, received and pending values, payment claim and identity references, source/evidence observations, P/A/E dimensions, limitations, open findings, separate expenses and platform settlement components. New assessments upsert by `(worker_id, aggregate_type, aggregate_id, aggregate_version)` and emit a content-addressed `financial.reconciliation.updated` event when evidence or source relationships change. `GET /api/v1/stage2/graph` lists assessed work; `GET /api/v1/stage2/graph/{work_event_id}`, `/graph/worker`, and `/graph/household` expose scoped persisted relationships. The Expo TrustGraph canvas draws selectable typed nodes and colored or dashed relationships with zoom controls and a text alternative. It does not label claims as verified.
 
 `GET /api/v1/stage2/inbox` returns scoped open actions. `POST /api/v1/stage2/inbox/{action_id}/responses` records an idempotent, version-checked worker response; it does not mutate the original financial claim. A response scoped to a work item or its payment triggers a new deterministic assessment pass in the same transaction and emits an idempotent `financial.reconciliation.updated` notification referencing the resulting snapshot. Response history is included in that snapshot and exposed as a separate TrustGraph node. `GET /api/v1/stage2/relationships/{aggregate_id}` exposes the scoped persisted relationships. `GET /api/v1/stage2/outbox` exposes worker-visible delivery status and bounded error codes.
 

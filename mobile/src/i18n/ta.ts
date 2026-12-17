@@ -192,6 +192,7 @@ export const ta: Messages = {
   TUTOR: 'டியூஷன் ஆசிரியர்',
   DELIVERY: 'டெலிவரி வேலை',
   SHG: 'சுய உதவிக் குழு',
+  CONSTRUCTION: 'கட்டுமானத் தொழிலாளர்',
   OTHER_WORK: 'வேறு வேலை',
   workTitle: 'உங்கள் வேலையைப் பற்றி',
   experience: 'எவ்வளவு காலமாக வேலை செய்கிறீர்கள்?',

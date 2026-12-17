@@ -176,6 +176,126 @@ def _normalize_source(connection: Connection, worker: UUID, source_id: UUID | No
     return normalized_id
 
 
+def _link_payment_sources(connection: Connection, worker: UUID, work_id: UUID, version: int,
+                          claim_id: UUID, identity_id: UUID, amount: int,
+                          evidence_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Relate observations to a claim-scoped identity without treating them as new receipts.
+
+    A user-uploaded receipt is anchored by its explicit evidence link. A CSV row can
+    establish the *same reported movement* only when that anchored receipt has the
+    same nonempty reference, amount and incoming successful direction. This is an
+    identity decision, never issuer authentication or proof of economic purpose.
+    """
+    links: list[dict[str, Any]] = []
+    for evidence in evidence_rows:
+        normalized = _one(connection,
+            "select id from stage2_normalized_observations where worker_id=%s and evidence_id=%s",
+            (worker, evidence["evidence_id"]))
+        if not normalized:
+            continue
+        good = evidence["amount_paise"] == amount and evidence["direction"] == "IN" and evidence["payment_status"] == "SUCCESS"
+        relation = "REPRESENTS" if good else "CONTRADICTS"
+        connection.execute(
+            """insert into stage2_payment_observation_links
+               (worker_id,payment_identity_id,normalized_observation_id,relationship,basis)
+               values (%s,%s,%s,%s,%s) on conflict do nothing""",
+            (worker, identity_id, normalized["id"], relation,
+             Jsonb({"basis": "evidence_attached_to_claim", "claim_id": str(claim_id), "claim_version": version})))
+        links.append({"observation_id": str(normalized["id"]), "relationship": relation,
+                      "basis": "evidence_attached_to_claim"})
+        reference = evidence["transaction_reference"]
+        if not good or not reference:
+            continue
+        # The same reference attached to two different payment claims is ambiguous.
+        competing = _all(connection,
+            """select distinct eo.claim_id from stage2_evidence_observations eo
+               where eo.worker_id=%s and eo.claim_type='PAYMENT_CLAIM' and eo.claim_id<>%s
+                 and eo.transaction_reference=%s and eo.amount_paise=%s""",
+            (worker, claim_id, reference, amount))
+        imported = _all(connection,
+            """select id from stage2_normalized_observations
+               where worker_id=%s and source_type='CSV' and source_reference=%s
+                 and amount_paise=%s and direction='IN'""",
+            (worker, reference, amount))
+        for observation in imported:
+            relationship = "POSSIBLY_SAME_AS" if competing else "REPRESENTS"
+            connection.execute(
+                """insert into stage2_payment_observation_links
+                   (worker_id,payment_identity_id,normalized_observation_id,relationship,basis)
+                   values (%s,%s,%s,%s,%s) on conflict do nothing""",
+                (worker, identity_id, observation["id"], relationship,
+                 Jsonb({"basis": "attached_receipt_and_csv_exact_reference_amount_direction",
+                        "reference": reference, "issuer_authenticated": False})))
+            decision = _one(connection,
+                """select decision_state from stage2_payment_observation_links where worker_id=%s
+                   and payment_identity_id=%s and normalized_observation_id=%s and relationship=%s""",
+                (worker, identity_id, observation["id"], relationship))
+            rejected = decision and decision["decision_state"] == "REJECTED"
+            links.append({"observation_id": str(observation["id"]), "relationship": "REJECTED_MATCH" if rejected else relationship,
+                          "basis": "attached_receipt_and_csv_exact_reference_amount_direction"})
+            if relationship == "REPRESENTS" and not rejected:
+                connection.execute(
+                    """update stage2_payment_identities set status='ESTABLISHED',
+                       matching_basis='CROSS_SOURCE_REFERENCE_USER_SUPPLIED'
+                       where worker_id=%s and id=%s and status<>'ESTABLISHED'""",
+                    (worker, identity_id))
+        if competing and imported:
+            _finding(connection, worker, work_id, version, "CONTEXTUAL_ANOMALY", "AMBIGUOUS_PAYMENT_REFERENCE",
+                     "The same receipt reference is attached to multiple payment claims. The bank row is only a possible match.",
+                     [str(claim_id), *[str(row["claim_id"]) for row in competing]],
+                     ["Equal references in user-supplied sources do not resolve two competing claims."])
+            _action(connection, worker, "PAYMENT_CLAIM", claim_id, version, "REVIEW_PAYMENT_MATCH",
+                    "AMBIGUOUS_PAYMENT_REFERENCE", "Review which recorded payment the imported row describes.",
+                    ["Inspect both claims", "Correct a mistaken claim", "Keep separate pending stronger evidence"])
+    return links
+
+
+def reject_payment_match(connection: Connection, worker: UUID, identity_id: UUID,
+                         observation_id: UUID, note: str) -> dict[str, Any]:
+    """Withdraw one CSV-to-payment identity decision without deleting the source."""
+    with connection.transaction():
+        row = _one(connection,
+            """select l.decision_state,n.source_type from stage2_payment_observation_links l
+               join stage2_normalized_observations n on n.worker_id=l.worker_id and n.id=l.normalized_observation_id
+               where l.worker_id=%s and l.payment_identity_id=%s and l.normalized_observation_id=%s
+                 and l.relationship='REPRESENTS' for update of l""",
+            (worker, identity_id, observation_id))
+        if not row or row["source_type"] != "CSV":
+            raise ValueError("A matching imported observation was not found for this worker")
+        if row["decision_state"] == "REJECTED":
+            return {"payment_identity_id": str(identity_id), "observation_id": str(observation_id),
+                    "status": "REJECTED", "idempotent": True}
+        connection.execute(
+            """update stage2_payment_observation_links set decision_state='REJECTED'
+               where worker_id=%s and payment_identity_id=%s and normalized_observation_id=%s and relationship='REPRESENTS'""",
+            (worker, identity_id, observation_id))
+        connection.execute(
+            """insert into stage2_relationships(worker_id,id,from_type,from_id,relationship,to_type,to_id,status,provenance)
+               values (%s,%s,'SOURCE_OBSERVATION',%s,'REJECTED_MATCH','PAYMENT_IDENTITY',%s,'WORKER_REVIEWED',%s)
+               on conflict do nothing""",
+            (worker, uuid4(), observation_id, identity_id,
+             Jsonb({"reason": note[:500], "original_match_retained": True})))
+        active = _one(connection,
+            """select count(*) active_count from stage2_payment_observation_links l
+               join stage2_normalized_observations n on n.worker_id=l.worker_id and n.id=l.normalized_observation_id
+               where l.worker_id=%s and l.payment_identity_id=%s and l.relationship='REPRESENTS'
+                 and l.decision_state='ACTIVE' and n.source_type='CSV'""",
+            (worker, identity_id))
+        if active["active_count"] == 0:
+            connection.execute(
+                """update stage2_payment_identities set status='UNRESOLVED',matching_basis='WORKER_REJECTED_SOURCE_MATCH',
+                   assessment_version=assessment_version+1 where worker_id=%s and id=%s""",
+                (worker, identity_id))
+        works = _all(connection,
+            """select distinct a.work_event_id from stage2_payment_claim_links l
+               join allocation_claims a on a.worker_id=l.worker_id and a.payment_claim_id=l.payment_claim_id
+               where l.worker_id=%s and l.payment_identity_id=%s""", (worker, identity_id))
+        for work in works:
+            _reconcile_aggregate(connection, worker, "WORK_EVENT", work["work_event_id"])
+    return {"payment_identity_id": str(identity_id), "observation_id": str(observation_id),
+            "status": "REJECTED", "idempotent": False}
+
+
 def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, Any]) -> None:
     worker, work_id = event["worker_id"], event["aggregate_id"]
     work = _one(connection,
@@ -277,11 +397,16 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
         if received:
             receipts += int(payment["allocated"])
         evidence_rows = _all(connection,
-            """select eo.id,eo.amount_paise,eo.payment_status,eo.transaction_reference,eo.discrepancies,eo.direction
+            """select eo.id,eo.evidence_id,eo.amount_paise,eo.payment_status,eo.transaction_reference,eo.discrepancies,eo.direction
                from stage2_evidence_observations eo join evidence_links el on el.worker_id=eo.worker_id and el.id=eo.evidence_link_id
                where eo.worker_id=%s and el.target_type='PAYMENT_CLAIM' and el.target_id=%s and el.claim_version=%s""",
             (worker, claim_id, payment.get("version", 1))
         )
+        source_links = _link_payment_sources(connection, worker, work_id, work["version"],
+                                             claim_id, canonical_id, int(payment["amount_paise"]), evidence_rows)
+        identity_state = _one(connection,
+            "select status,matching_basis from stage2_payment_identities where worker_id=%s and id=%s",
+            (worker, canonical_id))
         matching_evidence = [e for e in evidence_rows if e["amount_paise"] == payment["amount_paise"] and e["payment_status"] == "SUCCESS" and e["direction"] == "IN"]
         mismatched = [e for e in evidence_rows if e["amount_paise"] and e["amount_paise"] != payment["amount_paise"]]
         pae = {"payment_occurrence": 1 if received else 0,
@@ -319,11 +444,13 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
                     "PAYMENT_SUPPORT_MISSING", "This receipt is recorded. Optional supporting information may help explain its source.",
                     ["Attach a receipt", "Request customer response", "Keep declaration as is"])
         assessment_by_payment[str(claim_id)] = {"claim_id": str(claim_id), "payment_identity_id": str(canonical_id),
+            "payment_identity_status": identity_state["status"], "payment_matching_basis": identity_state["matching_basis"],
             "amount_paise": int(payment["allocated"]), "claim_amount_paise": int(payment["amount_paise"]),
             "method": payment["payment_method"], "status": payment["reported_status"], "financial_class": payment["financial_class"],
             "allocated_paise": int(payment["allocated"]), "evidence_dimensions": pae,
             "evidence_observations":[{"observation_id":str(e["id"]),"amount_paise":e["amount_paise"],"status":e["payment_status"],
                 "direction":e["direction"],"reference":e["transaction_reference"],"discrepancies":e["discrepancies"]} for e in evidence_rows],
+            "source_relationships": source_links,
             "source_observation_id": str(payment["source_observation_id"]) if payment["source_observation_id"] else None}
 
     expenses = _all(connection,
@@ -394,7 +521,7 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
         "worker_review_responses": [{"response_id":str(r["id"]),"action_id":str(r["action_id"]),
             "related_type":r["related_type"],"related_id":str(r["related_id"]),"related_version":r["related_version"],
             "choice":r["choice"],"note":r["note"],"recorded_at":_json(r["created_at"])} for r in review_responses],
-        "canonical_payment_identity_caveat": "Each payment claim has a stable Stage 2 identity. Worker-reported references create candidate groupings only; equal amounts or dates never merge claims, and issuer-scoped corroboration is not yet connected.",
+        "canonical_payment_identity_caveat": "Exact matching reference, amount and direction across an attached receipt and imported row can establish one reported payment identity. User-supplied sources do not establish issuer authenticity or verified income; equal amounts and dates alone never merge claims.",
         "evidence_coverage": {"unique_received_paise": total_payments, "strongly_supported_paise": 0,
             "limited_support_paise": supported,
             "declared_only_paise": max(total_payments-supported,0), "coverage_ratio": (supported/total_payments if total_payments else None)},
@@ -403,7 +530,10 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
         "limitations": ["Stage 2 deterministic assessment is not an income certification, fraud probability, credit score, or lender decision.",
             "Worker declarations and user-supplied images are not independently issuer-verified."],
     }
-    assessment_id = uuid4()
+    prior_assessment = _one(connection,
+        """select id from stage2_assessments where worker_id=%s and aggregate_type='WORK_EVENT'
+           and aggregate_id=%s and aggregate_version=%s""", (worker, work_id, work["version"]))
+    assessment_id = prior_assessment["id"] if prior_assessment else uuid4()
     connection.execute(
         """insert into stage2_assessments(worker_id,id,aggregate_type,aggregate_id,aggregate_version,schema_version,rubric_version,snapshot)
            values (%s,%s,'WORK_EVENT',%s,%s,1,%s,%s) on conflict(worker_id,aggregate_type,aggregate_id,aggregate_version)
@@ -415,12 +545,18 @@ def _reconcile_work(connection: Connection, files_root: Path, event: dict[str, A
            values (%s,%s,'WORK_EVENT',%s,'HAS_ASSESSMENT','ASSESSMENT',%s,'DETERMINISTIC',%s) on conflict do nothing""",
         (worker, uuid4(), work_id, assessment_id, Jsonb({"rubric": RUBRIC_VERSION})),
     )
-    snapshot_event_id=uuid5(NAMESPACE_URL,f"kanakku:reconciliation:{worker}:{work_id}:{work['version']}")
+    # Evidence and imported observations can change the assessment without changing
+    # the worker claim version. Publish each distinct assessment once, while duplicate
+    # delivery of an unchanged event remains idempotent.
+    assessment_content = {key: value for key, value in snapshot.items() if key != "snapshot_id"}
+    assessment_digest = hashlib.sha256(json.dumps(assessment_content, sort_keys=True, default=str).encode()).hexdigest()
+    snapshot_event_id=uuid5(NAMESPACE_URL,f"kanakku:reconciliation:{worker}:{work_id}:{work['version']}:{assessment_digest}")
     connection.execute(
         """insert into stage2_outbox_events(event_id,worker_id,event_type,schema_version,aggregate_type,aggregate_id,payload)
            values (%s,%s,'financial.reconciliation.updated',1,'WORK_EVENT',%s,%s) on conflict(event_id) do nothing""",
         (snapshot_event_id,worker,work_id,Jsonb({"worker_id":str(worker),"work_event_id":str(work_id),
            "aggregate_version":work["version"],"assessment_schema_version":1,"rubric_version":RUBRIC_VERSION,
+           "assessment_digest":assessment_digest,
            "snapshot_reference":{"aggregate_type":"WORK_EVENT","aggregate_id":str(work_id),"version":work["version"]}})),
     )
 
@@ -436,6 +572,33 @@ def _process_evidence(connection: Connection, files_root: Path, worker: UUID, pa
     )
     if not row:
         raise ValueError("EVIDENCE_LINK_NOT_FOUND")
+    if row["target_type"] == "PAYMENT_CLAIM":
+        reused = _all(connection,
+            """select l.target_id,p.amount_paise,a.work_event_id,w.version
+               from evidence_links l
+               join payment_claims p on p.worker_id=l.worker_id and p.id=l.target_id
+               join allocation_claims a on a.worker_id=p.worker_id and a.payment_claim_id=p.id
+               join work_events w on w.worker_id=a.worker_id and w.id=a.work_event_id
+               where l.worker_id=%s and l.evidence_id=%s and l.target_type='PAYMENT_CLAIM'
+                 and l.target_id<>%s order by l.created_at limit 20""",
+            (worker, evidence_id, row["target_id"]))
+        current = _one(connection,
+            """select p.amount_paise,a.work_event_id,w.version from payment_claims p
+               join allocation_claims a on a.worker_id=p.worker_id and a.payment_claim_id=p.id
+               join work_events w on w.worker_id=a.worker_id and w.id=a.work_event_id
+               where p.worker_id=%s and p.id=%s order by a.work_event_id limit 1""",
+            (worker, row["target_id"]))
+        if current and reused:
+            incompatible = any(other["amount_paise"] != current["amount_paise"] for other in reused)
+            _finding(connection, worker, current["work_event_id"], current["version"],
+                     "CONTRADICTION" if incompatible else "CONTEXTUAL_ANOMALY", "EVIDENCE_REUSED_ACROSS_CLAIMS",
+                     "The same uploaded file is linked to multiple payment claims. Review whether they describe one movement; no income was merged or added.",
+                     [str(row["target_id"]), *[str(other["target_id"]) for other in reused]],
+                     ["A repeated file hash indicates shared content, not fabricated evidence or issuer authenticity."])
+            _action(connection, worker, "PAYMENT_CLAIM", row["target_id"], current["version"],
+                    "REVIEW_REUSED_EVIDENCE", "EVIDENCE_REUSED_ACROSS_CLAIMS",
+                    "This document is attached to another payment. Confirm whether these are separate receipts or the same movement.",
+                    ["Inspect both claims", "Correct a duplicated claim", "Add distinct source information"])
     raw = read_file(files_root, worker, row["fingerprint"])
     lines = read_lines(raw)
     parsed = parse_receipt(lines, today=datetime.now(UTC).date())
@@ -545,6 +708,16 @@ def _normalize_import(connection:Connection,event:dict[str,Any])->None:
             _finding(connection,worker,source_id,1,"CONTEXTUAL_ANOMALY","IMPORT_REFERENCE_MATCH_CANDIDATE",
                      "An imported reference resembles another observation. A reviewer must confirm whether these describe one movement.",[str(source_id),*[str(x[0]) for x in matches]],
                      ["References from unrelated providers may collide; no records were merged."])
+        # An import arriving after a receipt must reassess the affected work. The
+        # worker claim remains the only counted receipt; the CSV row stays an observation.
+        works = _all(connection,
+            """select distinct a.work_event_id from stage2_evidence_observations eo
+               join allocation_claims a on a.worker_id=eo.worker_id and a.payment_claim_id=eo.claim_id
+               where eo.worker_id=%s and eo.claim_type='PAYMENT_CLAIM'
+                 and eo.transaction_reference=%s and eo.amount_paise=%s""",
+            (worker, reference, candidate.get("amount_paise")))
+        for work in works:
+            _reconcile_aggregate(connection, worker, "WORK_EVENT", work["work_event_id"])
 
 
 def _reconcile_simple_claim(connection: Connection, event: dict[str, Any]) -> None:
@@ -689,7 +862,27 @@ def list_inbox(connection:Connection,worker:UUID)->list[dict[str,Any]]:
     rows=_all(connection,"""select id,source_stage,related_type,related_id,related_version,action_type,reason_code,explanation,resolutions,status,created_at
        from income_inbox_actions where worker_id=%s and status in ('OPEN','IN_PROGRESS') order by created_at desc limit 200""",
         (worker,))
-    return [{k:_json(v) for k,v in row.items()} for row in rows]
+    result = []
+    for row in rows:
+        item = {k: _json(v) for k, v in row.items()}
+        work_id = row["related_id"] if row["related_type"] == "WORK_EVENT" else None
+        if row["related_type"] == "PAYMENT_CLAIM":
+            linked = _one(connection,
+                """select work_event_id from allocation_claims where worker_id=%s and payment_claim_id=%s
+                   order by work_event_id limit 1""", (worker, row["related_id"]))
+            work_id = linked["work_event_id"] if linked else None
+            payment_version = _one(connection,
+                "select version from payment_claims where worker_id=%s and id=%s",
+                (worker, row["related_id"]))
+            item["target_claim_version"] = payment_version["version"] if payment_version else None
+        elif row["related_type"] == "LINE_ITEM":
+            linked = _one(connection,
+                "select work_event_id from work_line_items where worker_id=%s and id=%s",
+                (worker, row["related_id"]))
+            work_id = linked["work_event_id"] if linked else None
+        item["work_event_id"] = str(work_id) if work_id else None
+        result.append(item)
+    return result
 
 
 def answer_inbox_action(connection:Connection,worker:UUID,action_id:UUID,request_id:UUID,choice:str,note:str|None,version:int)->dict[str,Any]:
@@ -700,13 +893,17 @@ def answer_inbox_action(connection:Connection,worker:UUID,action_id:UUID,request
         if existing:
             if existing[0]!=action_id or existing[1]!=choice or existing[2]!=note: raise ValueError("This response request ID was already used for different information")
             return {"action_id":str(action_id),"status":"RECORDED","idempotent":True}
-        action=connection.execute("select related_version,status,related_type,related_id from income_inbox_actions where worker_id=%s and id=%s for update",(worker,action_id)).fetchone()
+        action=connection.execute("select related_version,status,related_type,related_id,reason_code from income_inbox_actions where worker_id=%s and id=%s for update",(worker,action_id)).fetchone()
         if not action: raise ValueError("Inbox action was not found")
         if action[0]!=version: raise ValueError("Action version has changed; refresh before responding")
         if action[1] not in {"OPEN","IN_PROGRESS"}: raise ValueError("Inbox action is already closed")
         response_id=uuid4()
         connection.execute("insert into income_inbox_action_responses(worker_id,id,action_id,client_request_id,related_version,choice,note) values (%s,%s,%s,%s,%s,%s,%s)",(worker,response_id,action_id,request_id,version,choice,(note or "")[:500] or None))
-        new_status="RESOLVED" if choice=="KEEP_DECLARATION" else "IN_PROGRESS"
+        material_reasons = {"EVIDENCE_AMOUNT_MISMATCH", "EVIDENCE_OBSERVATION_MISMATCH", "CUSTOMER_DISPUTE",
+                            "PAYMENT_REFERENCE_CONFLICT", "PLATFORM_RECEIPT_EXCEEDS_NET_SETTLEMENT"}
+        # A worker may stand by a declaration, but that statement alone cannot
+        # erase contradictory OCR or customer information.
+        new_status="RESOLVED" if choice=="KEEP_DECLARATION" and action[4] not in material_reasons else "IN_PROGRESS"
         connection.execute("update income_inbox_actions set status=%s,updated_at=now() where worker_id=%s and id=%s",(new_status,worker,action_id))
         work_id = None
         if action[2] == "WORK_EVENT":
@@ -759,6 +956,7 @@ def list_graph_work(connection: Connection, worker: UUID) -> list[dict[str, Any]
             "work_date": _json(snapshot.get("work_date")),
             "work_value_paise": snapshot.get("work_value_paise"),
             "reported_received_paise": snapshot.get("reported_received_paise"),
+            "outstanding_paise": snapshot.get("outstanding_paise"),
             "assessment_status": snapshot.get("assessment_status"),
             "aggregate_version": snapshot.get("aggregate_version"),
         })
@@ -837,6 +1035,24 @@ def financial_profile_snapshot(connection: Connection, worker: UUID) -> dict[str
            from stage2_payment_identities where worker_id=%s""",
         (worker,),
     ).fetchone()
+    payment_identities = _all(connection,
+        """select i.id,i.status,i.amount_paise,i.matching_basis,
+                  array_remove(array_agg(distinct l.payment_claim_id),null) claim_ids,
+                  count(distinct o.normalized_observation_id) observation_count
+           from stage2_payment_identities i
+           left join stage2_payment_claim_links l on l.worker_id=i.worker_id and l.payment_identity_id=i.id
+           left join stage2_payment_observation_links o on o.worker_id=i.worker_id and o.payment_identity_id=i.id
+           where i.worker_id=%s group by i.id,i.status,i.amount_paise,i.matching_basis,i.created_at
+           order by i.created_at,i.id""", (worker,))
+    unresolved_claim_ids = [claim_id for identity in payment_identities if identity["status"] != "ESTABLISHED"
+                            for claim_id in identity["claim_ids"]]
+    unresolved_reported = 0
+    if unresolved_claim_ids:
+        unresolved_reported = connection.execute(
+            """select coalesce(sum(amount_paise),0) from payment_claims
+               where worker_id=%s and id=any(%s) and reported_status='REPORTED_RECEIVED'
+                 and financial_class in ('WORK_INCOME','OTHER_INCOME','REIMBURSEMENT')""",
+            (worker, unresolved_claim_ids)).fetchone()[0]
     source_relationships = connection.execute(
         """select relationship,status,count(*) from stage2_relationships where worker_id=%s
            group by relationship,status order by relationship,status""",
@@ -864,6 +1080,7 @@ def financial_profile_snapshot(connection: Connection, worker: UUID) -> dict[str
             "monthly_proposed_repayment_paise": policy.get("monthly_proposed_repayment_paise"),
             "repayment_policy_result": policy.get("repayment_policy_result"),
             "decision": policy.get("decision"),
+            "observed_financial_context": policy.get("observed_financial_context"),
             "source": "WORKER_DECLARED_POLICY_INPUTS",
         }
     return {
@@ -882,6 +1099,11 @@ def financial_profile_snapshot(connection: Connection, worker: UUID) -> dict[str
         "established_canonical_receipts_paise": int(established_total),
         "established_canonical_payment_count": int(established_count),
         "unresolved_payment_identity_count": int(candidate_count),
+        "unresolved_reported_claims_paise": int(unresolved_reported),
+        "payment_identities": [{"id": str(identity["id"]), "status": identity["status"],
+            "amount_paise": identity["amount_paise"], "matching_basis": identity["matching_basis"],
+            "payment_claim_ids": [str(value) for value in identity["claim_ids"]],
+            "observation_count": int(identity["observation_count"])} for identity in payment_identities],
         "source_relationship_summary": [
             {"relationship": relation, "status": status, "count": count}
             for relation, status, count in source_relationships
@@ -901,7 +1123,7 @@ def financial_profile_snapshot(connection: Connection, worker: UUID) -> dict[str
         "limitations": [
             "This is a worker-authorized Stage 2 summary, not a lender decision or certified income.",
             "Reported payments are counted from allocated claims; evidence observations do not add receipts.",
-            "Payment identities remain claim-scoped unless adequate source references establish a relationship.",
+            "Established payment identity means observations describe one reported movement; it does not verify occurrence or issuer authenticity.",
             "Expenses are all-time totals; no reporting period was selected.",
         ],
     }
@@ -931,6 +1153,9 @@ def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[
     add_node(str(work_id), "WORK_EVENT", f"{snapshot.get('occupation') or 'Work'} activity",
              f"Work value: {snapshot.get('work_value_paise') if snapshot.get('work_value_paise') is not None else 'unknown'} paise",
              snapshot.get("completion_status"))
+    add_node(str(worker), "WORKER", "Worker", "Authenticated owner of this financial history", "OWNER")
+    edges.append({"from_id": str(worker), "relationship": "RECORDED", "to_id": str(work_id),
+                  "status": "OWNED", "explanation": "This work record belongs to the authenticated worker."})
     occupation_id = f"occupation:{occupation_code}"
     stream_node_id = f"income-stream:{stream_id}"
     add_node(occupation_id, "OCCUPATION", str(occupation_code).replace("_", " "), "Occupation template for this income stream", "CONFIGURED")
@@ -960,6 +1185,46 @@ def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[
                  payment.get("status"))
         edges.append({"from_id": str(work_id), "relationship": "ALLOCATED_PAYMENT", "to_id": payment_id,
                       "status": "STAGE1_CLAIM", "explanation": "This worker-reported payment is allocated to the work record."})
+        identity_id = payment.get("payment_identity_id")
+        if identity_id:
+            identity = _one(connection,
+                "select status,matching_basis from stage2_payment_identities where worker_id=%s and id=%s",
+                (worker, UUID(identity_id)))
+            if identity:
+                add_node(identity_id, "PAYMENT_IDENTITY", "One reported movement",
+                         f"{identity['matching_basis']}; identity match is separate from payment authenticity",
+                         identity["status"])
+                edges.append({"from_id": payment_id, "relationship": "REPRESENTS", "to_id": identity_id,
+                              "status": identity["status"],
+                              "explanation": "This claim describes a Stage 2 payment identity; supporting observations are not added as income."})
+                observation_links = _all(connection,
+                    """select n.id,n.evidence_id,n.source_type,n.source_provider,n.amount_paise,n.source_reference,
+                              n.authentication_status,n.limitations,l.relationship,l.decision_state,l.basis
+                       from stage2_payment_observation_links l
+                       join stage2_normalized_observations n on n.worker_id=l.worker_id and n.id=l.normalized_observation_id
+                       where l.worker_id=%s and l.payment_identity_id=%s""",
+                    (worker, UUID(identity_id)))
+                for observation in observation_links:
+                    obs_id = str(observation["id"])
+                    add_node(obs_id, "SOURCE_OBSERVATION", f"{observation['source_type']} observation",
+                             f"{observation['source_provider']} · {observation['amount_paise']} paise · reference {observation['source_reference'] or 'unknown'}; "
+                             f"{observation['authentication_status']}; {', '.join(observation['limitations'])}",
+                             "REJECTED_MATCH" if observation["decision_state"] == "REJECTED" else observation["relationship"])
+                    edges.append({"from_id": obs_id, "relationship": "REJECTED_MATCH" if observation["decision_state"] == "REJECTED" else observation["relationship"],
+                                  "to_id": identity_id, "status": observation["authentication_status"],
+                                  "explanation": f"{observation['basis'].get('basis', 'recorded source relationship')}; "
+                                  f"worker decision {observation['decision_state']}; "
+                                  "user-supplied source is not issuer-verified."})
+                    if observation["evidence_id"]:
+                        derived = _one(connection,
+                            """select id from stage2_evidence_observations
+                               where worker_id=%s and evidence_id=%s and claim_id=%s
+                               order by created_at desc limit 1""",
+                            (worker, observation["evidence_id"], UUID(payment_id)))
+                        if derived:
+                            edges.append({"from_id": obs_id, "relationship": "DERIVED_FROM",
+                                          "to_id": str(derived["id"]), "status": "SAME_SOURCE",
+                                          "explanation": "The normalized OCR and document reading derive from the same uploaded file; they are not independent evidence."})
         payer_id, payer_name = party_by_payment.get(payment_id, (None, None))
         if payer_id:
             add_node(payer_id, "COUNTERPARTY", payer_name or "Payer", "Saved payment counterparty", "WORKER_RECORDED")
@@ -1003,6 +1268,14 @@ def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[
             add_node(source_id, "SOURCE_OBSERVATION", "Work capture source", "Persisted source relationship", relation["status"])
             edges.append({"from_id": source_id, "relationship": relation["relationship"], "to_id": relation["to_id"],
                           "status": relation["status"], "explanation": "Persisted relationship from the Stage 2 consumer."})
+        elif relation["from_type"] == "COUNTERPARTY_RESPONSE":
+            response_id = relation["from_id"]
+            add_node(response_id, "CUSTOMER_ASSERTION", "Customer response",
+                     "Scoped link response; this is a separate customer assertion, not independent proof of payment.",
+                     relation["status"])
+            edges.append({"from_id": response_id, "relationship": relation["relationship"],
+                          "to_id": str(work_id), "status": relation["status"],
+                          "explanation": "A customer responded through a scoped link; response authentication is limited."})
 
     return {
         "schema_version": 1,
@@ -1013,6 +1286,88 @@ def graph_for_work(connection: Connection, worker: UUID, work_id: UUID) -> dict[
         "edges": edges,
         "limitations": snapshot.get("limitations", []),
     }
+
+
+def graph_for_worker(connection: Connection, worker: UUID) -> dict[str, Any]:
+    """Combine owned assessed work graphs into one worker-scoped investigation view."""
+    nodes: dict[str, dict[str, Any]] = {}
+    edges: dict[tuple[str, str, str], dict[str, Any]] = {}
+    version = 0
+    for work in list_graph_work(connection, worker):
+        graph = graph_for_work(connection, worker, UUID(work["work_event_id"]))
+        if graph is None:
+            continue
+        version = max(version, int(graph["aggregate_version"] or 0))
+        for node in graph["nodes"]:
+            nodes[node["id"]] = node
+        for edge in graph["edges"]:
+            edges[(edge["from_id"], edge["relationship"], edge["to_id"])] = edge
+    return {"schema_version": 1, "work_event_id": str(worker), "aggregate_version": version,
+            "assessment_status": "WORKER_SCOPE", "nodes": list(nodes.values()), "edges": list(edges.values()),
+            "limitations": ["Only this worker's assessed Stage 1/2 records are displayed; source matches are not issuer verification."]}
+
+
+def graph_for_household(connection: Connection, worker: UUID) -> dict[str, Any] | None:
+    household = _one(connection,
+        """select id,profile_version,attributes from household_profiles
+           where worker_id=%s and consent_status<>'REVOKED'
+           order by profile_version desc,declared_at desc limit 1""", (worker,))
+    if household is None:
+        return None
+    household_id = household["id"]
+    nodes: list[dict[str, Any]] = [{"id": str(household_id), "type": "HOUSEHOLD", "label": "Household",
+        "detail": "Scoped household declaration and informational assessment", "status": "DECLARED"}]
+    edges: list[dict[str, Any]] = []
+    members = _all(connection,
+        """select id,relationship,earning_status,consent_status from household_members
+           where worker_id=%s and household_id=%s order by id""", (worker, household_id))
+    for member in members:
+        member_id = str(member["id"])
+        nodes.append({"id": member_id, "type": "HOUSEHOLD_MEMBER", "label": member["relationship"].replace("_", " "),
+                      "detail": f"{member['earning_status']}; {member['consent_status']}", "status": member["consent_status"]})
+        edges.append({"from_id": member_id, "relationship": "MEMBER_OF", "to_id": str(household_id),
+                      "status": "DECLARED", "explanation": "The household relationship was declared for this assessment."})
+        incomes = _all(connection,
+            """select id,category,occupation,active_months,historical_monthly_amount_paise,known_status,
+                      internal_transfer_group,source_claim_ids from household_income_declarations
+               where worker_id=%s and household_id=%s and member_id=%s order by id""",
+            (worker, household_id, member["id"]))
+        for income in incomes:
+            income_id = str(income["id"])
+            internal = income["category"] == "INTERNAL_TRANSFER"
+            nodes.append({"id": income_id, "type": "INCOME_DECLARATION", "label": income["occupation"] or income["category"],
+                          "detail": f"{income['active_months'] if income['active_months'] is not None else 'unknown'} months · "
+                                    f"{income['historical_monthly_amount_paise'] if income['historical_monthly_amount_paise'] is not None else 'unknown'} paise/month",
+                          "status": "EXCLUDED_INTERNAL_TRANSFER" if internal else income["known_status"]})
+            edges.append({"from_id": member_id, "relationship": "DECLARES", "to_id": income_id,
+                          "status": "WORKER_DECLARED", "explanation": "Historical income estimate; it is not a generated payment transaction."})
+            if internal:
+                edges.append({"from_id": income_id, "relationship": "EXCLUDED_FROM_HOUSEHOLD_EARNINGS",
+                              "to_id": str(household_id), "status": "POLICY_EXCLUSION",
+                              "explanation": "An internal remittance is not additional household earnings."})
+            for raw_claim_id in income["source_claim_ids"] or []:
+                claim = _one(connection,
+                    "select amount_paise from payment_claims where worker_id=%s and id=%s",
+                    (worker, UUID(str(raw_claim_id))))
+                if claim is None:
+                    continue
+                nodes.append({"id": str(raw_claim_id), "type": "PAYMENT_CLAIM", "label": "Linked receipt",
+                              "detail": f"{claim['amount_paise']} paise; reported worker claim", "status": "REPORTED"})
+                edges.append({"from_id": str(raw_claim_id), "relationship": "OBSERVED_WITHIN",
+                              "to_id": income_id, "status": "CONTEXT_ONLY",
+                              "explanation": "Linked receipt overlaps the historical declaration and is not added to it."})
+    policy = (household["attributes"] or {}).get("policy_result", {})
+    nodes.append({"id": f"policy:{household_id}", "type": "HOUSEHOLD_ASSESSMENT", "label": "Policy screen",
+                  "detail": f"Annual declared income {policy.get('annual_income_paise') if policy.get('annual_income_paise') is not None else 'unknown'} paise; "
+                            f"repayment ratio {policy.get('repayment_ratio') or 'unknown'}",
+                  "status": "INFORMATIONAL_ONLY"})
+    edges.append({"from_id": str(household_id), "relationship": "HAS_ASSESSMENT",
+                  "to_id": f"policy:{household_id}", "status": "INFORMATIONAL_ONLY",
+                  "explanation": "This is a deterministic policy screen, not loan approval or income certification."})
+    return {"schema_version": 1, "work_event_id": str(household_id), "aggregate_version": household["profile_version"],
+            "assessment_status": "HOUSEHOLD_DECLARATION", "nodes": nodes, "edges": edges,
+            "limitations": ["Only scoped household declarations and this worker's linked financial claims are shown.",
+                            "Unknown months and debts remain unknown; short observed periods are not annualized."]}
 
 
 def process_worker_once(pool:ConnectionPool,files_root:Path)->bool:
