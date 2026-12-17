@@ -73,6 +73,29 @@ def persist_household(connection: Connection, worker: UUID, body: dict[str, Any]
     for member in members:
         if member.get("linked_worker_id") and member.get("consent_status") != "CONSENTED":
             raise ValueError("A linked household member needs explicit consent")
+    referenced: list[UUID] = []
+    for member in members:
+        for income in member.get("income_sources", []):
+            for raw_id in income.get("source_claim_ids", []):
+                try:
+                    referenced.append(UUID(str(raw_id)))
+                except (TypeError, ValueError) as error:
+                    raise ValueError("A household source claim ID must be a UUID") from error
+    unique_refs = list(dict.fromkeys(referenced))
+    observed = []
+    if unique_refs:
+        # Cross-worker financial sources are deliberately unavailable until a real
+        # member authorization flow exists. A consent flag in this request is not one.
+        observed = connection.execute(
+            """select p.id,p.amount_paise,p.reported_status,p.financial_class,p.paid_at,i.id,i.status
+               from payment_claims p
+               left join stage2_payment_claim_links l on l.worker_id=p.worker_id and l.payment_claim_id=p.id
+               left join stage2_payment_identities i on i.worker_id=l.worker_id and i.id=l.payment_identity_id
+               where p.worker_id=%s and p.id=any(%s)""",
+            (worker, unique_refs),
+        ).fetchall()
+        if len(observed) != len(unique_refs):
+            raise ValueError("A household source claim is unavailable to this worker")
     annual = body.get("annual_income_paise")
     # Source-level income aggregation excludes internal remittances and future financed-activity claims.
     if annual is None:
@@ -116,6 +139,19 @@ def persist_household(connection: Connection, worker: UUID, body: dict[str, Any]
         monthly_household_expense_paise=expenses, secured=bool(body.get("secured", False)),
         lender_category=str(body.get("lender_category", "UNSPECIFIED")),
     )
+    received = [row for row in observed if row[2] == "REPORTED_RECEIVED" and row[3] in {"WORK_INCOME", "OTHER_INCOME", "REIMBURSEMENT"}]
+    result["observed_financial_context"] = {
+        "unique_source_claim_count": len(unique_refs),
+        "reported_receipts_paise": sum(int(row[1]) for row in received),
+        "repeated_source_claim_ids": [str(item) for item in dict.fromkeys(referenced) if referenced.count(item) > 1],
+        "reconciled_identity_count": len({str(row[5]) for row in received if row[6] == "ESTABLISHED"}),
+        "coverage_start": min((row[4].isoformat() for row in received if row[4] is not None), default=None),
+        "coverage_end": max((row[4].isoformat() for row in received if row[4] is not None), default=None),
+        "annual_income_treatment": "DECLARED_HISTORICAL_ESTIMATES_NOT_ADDED_TO_LINKED_RECEIPTS",
+        "limitations": ["Linked records are this worker's reported payment claims, not verified household annual income.",
+                        "A short observation period is not extrapolated into twelve months.",
+                        "Other household members' records require a separate authorization flow."],
+    }
     with connection.transaction():
         connection.execute(
             """insert into household_profiles(worker_id,id,profile_version,consent_status,assessment_period_start,assessment_period_end,attributes)

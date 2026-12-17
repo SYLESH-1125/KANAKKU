@@ -146,3 +146,24 @@ def test_unattributed_generic_credit_stays_unclassified():
     assert candidate.intent == "record_money_movement"
     assert candidate.economic_purpose == "UNKNOWN"
     assert candidate.payments == []
+
+
+def test_mixed_tamil_english_split_receipt_and_unreceived_balance():
+    candidate = interpret_financial_text(
+        "Lakshmi blouse stitching-ku 1500 rupees. 500 cash kuduthanga, "
+        "400 GPay pannanga, balance 600 innum varala."
+    )
+    assert candidate.intent == "record_work_and_payment"
+    assert candidate.customer_name == "Lakshmi"
+    assert candidate.agreed_amount_paise == 150000
+    assert candidate.agreed_amount_origin == "DERIVED"
+    assert [(payment.amount_paise, payment.payment_method) for payment in candidate.payments] == [
+        (50000, "CASH"), (40000, "UPI")]
+    assert candidate.agreed_amount_paise - sum(payment.amount_paise for payment in candidate.payments) == 60000
+    assert not candidate.conflicting_fields
+
+
+def test_repeated_equal_payment_values_are_not_automatically_duplicates():
+    candidate = interpret_financial_text("Blouse stitching total 800 received 400 cash and 400 cash")
+    assert [payment.amount_paise for payment in candidate.payments] == [40000, 40000]
+    assert "duplicate_amount_roles" not in candidate.conflicting_fields

@@ -191,6 +191,7 @@ export const en = {
   TUTOR: 'Tutor',
   DELIVERY: 'Delivery worker',
   SHG: 'Self-help group',
+  CONSTRUCTION: 'Construction worker',
   OTHER_WORK: 'Other work',
   workTitle: 'About your work',
   experience: 'How long have you been working?',

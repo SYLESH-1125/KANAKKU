@@ -180,7 +180,7 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
         result.clarification_candidates = ["What would you like to record?"]
         return result
 
-    negation_pattern = r"\b(not\s+paid|unpaid|not\s+received|haven't\s+paid|hasn't\s+paid|innum\s+(?:tharala|kudukkala)|kidaikala|இன்னும்\s+தரவில்லை|கிடைக்கவில்லை|செலுத்தவில்லை|வரவில்லை)\b"
+    negation_pattern = r"\b(not\s+paid|unpaid|not\s+received|haven't\s+paid|hasn't\s+paid|innum\s+(?:tharala|kudukkala|varala)|kidaikala|இன்னும்\s+தரவில்லை|கிடைக்கவில்லை|செலுத்தவில்லை|வரவில்லை)\b"
     negated = bool(re.search(negation_pattern, folded))
     future = bool(re.search(r"\b(pay\s+later|balance\s+later|will\s+pay|pay\s+after|next\s+week|tomorrow|tharuvaanga|nalaiku)\b|பிறகு\s+தர|பாக்கி|நாளைக்கு|தருவாங்க|தருவார்கள்", folded))
     nonnegated_text = re.sub(negation_pattern, " ", folded)
@@ -301,10 +301,20 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
         role_amounts.append((amount, role))
 
     agreed_values = {amount.paise for amount, role in role_amounts if role == "agreed"}
+    # A mixed-language sentence may omit the English word "total". Infer the
+    # role of one explicitly spoken amount only when split receipts plus an
+    # explicit balance add up exactly; never invent a missing amount.
+    unresolved_amounts = [amount for amount, role in role_amounts if role == "unresolved"]
+    stated_balance = [amount.paise for amount, role in role_amounts if role == "balance"]
+    stated_receipts = [amount.paise for amount, role in role_amounts if role == "payment"]
+    if (not agreed_values and has_work and len(unresolved_amounts) == 1 and len(stated_balance) == 1
+            and stated_receipts and unresolved_amounts[0].paise == sum(stated_receipts) + stated_balance[0]):
+        agreed_values.add(unresolved_amounts[0].paise)
+        result.matched_patterns.append("explicit_amount_role_resolved_by_arithmetic")
     agreed_count = len(agreed_values)
     if agreed_count == 1:
         result.agreed_amount_paise = next(iter(agreed_values))
-        result.agreed_amount_origin = "EXTRACTED"
+        result.agreed_amount_origin = "DERIVED" if "explicit_amount_role_resolved_by_arithmetic" in result.matched_patterns else "EXTRACTED"
         result.matched_patterns.append("agreed_amount")
     elif len(agreed_values) > 1:
         result.conflicting_fields.append("agreed_amount")
@@ -332,8 +342,7 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
                 )
     if negated and not result.payments:
         result.matched_patterns.append("no_received_payment_created")
-    if len({payment.amount_paise for payment in result.payments}) != len(result.payments):
-        result.conflicting_fields.append("duplicate_amount_roles")
+    # Equal-value payments can be distinct movements (including the same method).
 
     service_aliases = sorted(_SERVICE_WORDS, key=len, reverse=True)
     found_service = next((alias for alias in service_aliases if alias in folded), None)
@@ -351,6 +360,12 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
         result.customer_name = customer.group(1).strip()
         result.customer_name_origin = "EXTRACTED"
         result.matched_patterns.append("counterparty_phrase")
+    elif found_service:
+        leading = re.match(r"^([A-Z][a-zA-Z'-]{1,39})\s+", original)
+        if leading and leading.group(1).casefold() not in _SERVICE_WORDS and leading.end() <= folded.find(found_service):
+            result.customer_name = leading.group(1)
+            result.customer_name_origin = "EXTRACTED"
+            result.matched_patterns.append("leading_counterparty_candidate")
 
     due = re.search(r"\b(next\s+week|tomorrow|later|after\s+\w+)\b|பிறகு", folded)
     if due:

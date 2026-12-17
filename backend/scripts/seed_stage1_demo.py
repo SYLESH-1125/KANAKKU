@@ -4,6 +4,7 @@ Run with KANAKKU_DEMO_MODE=true. Reset deletes only rows explicitly marked demo_
 """
 
 import argparse
+import hashlib
 from datetime import UTC, date, datetime
 from io import BytesIO
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -25,11 +26,81 @@ from app.schemas.stage1 import (
     WorkCaptureCreate,
     WorkLineInput,
 )
-from app.services import stage1, stage1_confirmations
+from app.services import rbi_household, stage1, stage1_confirmations, stage1_imports, stage2
 
 
 def stable(label: str) -> UUID:
     return uuid5(NAMESPACE_URL, f"kanakku-stage1-demo:{label}")
+
+
+def _receipt_image(amount: int, reference: str) -> bytes:
+    image = Image.new("RGB", (500, 140), "white")
+    draw = ImageDraw.Draw(image)
+    draw.text((10, 5), "DEMO DATA - NOT REAL", fill="black")
+    draw.text((10, 45), f"Payment received UPI INR {amount}.00", fill="black")
+    draw.text((10, 90), f"UTR : {reference}", fill="black")
+    image = image.resize((1500, 420))
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def enrich_demo_sources(connection, files_root) -> str:
+    """Add source relationships and one discrepancy to only the known demo worker."""
+    row = connection.execute("select id from workers where phone=%s and demo_synthetic=true",
+                             ("+919000000001",)).fetchone()
+    if not row:
+        raise SystemExit("Synthetic Meena account is unavailable; seed the demo first.")
+    worker = row[0]
+    sources = [
+        ("meena-lakshmi:payment:1", 400, "123456789012", "matching-payment"),
+        ("meena-kavitha:payment:0", 300, "987654321098", "amount-discrepancy"),
+    ]
+    attached = 0
+    for payment_label, amount, reference, label in sources:
+        payment_id = stable(payment_label)
+        if not connection.execute("select 1 from payment_claims where worker_id=%s and id=%s",
+                                  (worker, payment_id)).fetchone():
+            raise SystemExit("Expected synthetic payment is unavailable; no other account was changed.")
+        data = _receipt_image(amount, reference)
+        fingerprint = hashlib.sha256(data).hexdigest()
+        exists = connection.execute("""select 1 from evidence_items e join evidence_links l
+            on l.worker_id=e.worker_id and l.evidence_id=e.id
+            where e.worker_id=%s and e.fingerprint=%s and l.target_type='PAYMENT_CLAIM' and l.target_id=%s""",
+            (worker, fingerprint, payment_id)).fetchone()
+        if not exists:
+            stage1.attach_evidence(connection, files_root, worker, data, f"demo-{label}.png",
+                                   "PAYMENT_CLAIM", payment_id, 1, "DEMO DATA - NOT A REAL FINANCIAL DOCUMENT")
+            attached += 1
+    csv_data = b"date,description,amount,direction,reference\n2026-12-17,Synthetic bank observation,400.00,CREDIT,123456789012\n"
+    stage1_imports.import_csv(connection, worker, stable("meena-observation-import"),
+                              "DEMO DATA - NOT A REAL BANK STATEMENT", "demo-observation.csv", csv_data)
+    for work_label in ("meena-lakshmi:work", "meena-kavitha:work"):
+        with connection.transaction():
+            stage2._reconcile_aggregate(connection, worker, "WORK_EVENT", stable(work_label))
+    household_id = stable("meena-household")
+    if not connection.execute("select 1 from household_profiles where worker_id=%s and id=%s",
+                              (worker, household_id)).fetchone():
+        rbi_household.persist_household(connection, worker, {
+            "household_id": household_id, "profile_version": 1, "consent_status": "SELF_ONLY",
+            "period_start": date(2025, 1, 1), "period_end": date(2025, 12, 31),
+            "lender_category": "NBFC_MFI", "monthly_proposed_repayment_paise": 500_000,
+            "monthly_expense_paise": 1_400_000,
+            "members": [
+                {"relationship": "SELF", "earning_status": "EARNING", "consent_status": "SELF", "income_sources": [
+                    {"category": "BUSINESS", "occupation": "Tailoring", "active_months": 8,
+                     "historical_monthly_amount_paise": 1_500_000, "known_status": "KNOWN",
+                     "source_claim_ids": [str(stable("meena-lakshmi:payment:1"))]}]},
+                {"relationship": "SPOUSE", "earning_status": "EARNING", "consent_status": "CONSENTED", "income_sources": [
+                    {"category": "WAGES", "active_months": 12, "historical_monthly_amount_paise": 800_000, "known_status": "KNOWN"},
+                    {"category": "RENT", "active_months": 12, "historical_monthly_amount_paise": 200_000, "known_status": "KNOWN"},
+                    {"category": "INTERNAL_TRANSFER", "active_months": 12, "historical_monthly_amount_paise": 500_000,
+                     "known_status": "KNOWN", "internal_transfer_group": "synthetic-remittance"}]}
+            ],
+            "debts": [{"status": "KNOWN", "monthly_principal_paise": 250_000, "monthly_interest_paise": 50_000}],
+            "expenses": [{"category": "HOUSEHOLD", "regular_monthly_paise": 1_400_000, "irregular_annual_paise": 0}],
+        })
+    return f"Synthetic source enrichment complete: {attached} new receipt attachments; bank observation import is idempotent."
 
 
 def capture(
@@ -219,6 +290,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--reset", action="store_true", help="delete only explicitly tagged synthetic demo workers, then seed again")
     parser.add_argument("--repair-arun-platform-gross", action="store_true", help="version and correct only the known synthetic Arun platform fixture")
+    parser.add_argument("--enrich", action="store_true", help="idempotently add synthetic receipt and bank observations without changing financial totals")
     args = parser.parse_args()
     settings = get_settings()
     if not settings.demo_enabled:
@@ -231,6 +303,9 @@ def main() -> None:
             if not settings.demo_enabled:
                 raise SystemExit("Refusing repair: enable demo mode with the private development database.")
             print(repair_arun_platform_gross(connection))
+            raise SystemExit(0)
+        if args.enrich:
+            print(enrich_demo_sources(connection, settings.files_dir))
             raise SystemExit(0)
         if args.reset:
             with connection.transaction():
@@ -247,7 +322,12 @@ def main() -> None:
             "select count(*) from workers where demo_synthetic = true"
         ).fetchone()[0]
         if existing:
-            raise SystemExit("Synthetic demo users already exist. Run with --reset to reseed only those users.")
+            phones = {row[0] for row in connection.execute(
+                "select phone from workers where demo_synthetic=true").fetchall()}
+            if phones == {"+919000000001", "+919000000002", "+919000000003"}:
+                print("Three synthetic demo users already exist; no records changed.")
+                return
+            raise SystemExit("Other synthetic accounts exist; refusing to change them. Use an isolated demo database.")
 
         demos = [
             ("Meena", "+919000000001", ["TAILOR", "TUTOR"]),
@@ -308,9 +388,10 @@ def main() -> None:
             capture(connection, ramesh, dairy.id, "ramesh-direct", "Direct milk sale", 50_000, [(50_000, "CASH")], customer="Demo household", quantity=10, unit="litres", unit_rate_paise=5_000)
             add_expense(connection, ramesh, dairy.id, "ramesh-feed", 40_000, "MATERIALS", "Synthetic cattle feed")
 
+        print(enrich_demo_sources(connection, settings.files_dir))
         print("Seeded synthetic accounts (development login OTP is shown by the app):")
         print("Meena  +919000000001  baseline Rs 5,250 work / Rs 4,650 reported / Rs 600 outstanding; acknowledgment pending")
-        print("Arun   +919000000002  gross Rs 4,300 / net Rs 4,000 platform + Rs 700 private receipts; expenses Rs 850")
+        print("Arun   +919000000002  Rs 5,000 gross work / Rs 4,700 reported receipts / Rs 0 outstanding; Rs 300 platform deduction; Rs 850 expenses")
         print("Ramesh +919000000003  Rs 2,500 work / Rs 1,700 reported / Rs 800 outstanding; expense Rs 400")
         print("All statements and identities are fictional demonstration data.")
 

@@ -187,6 +187,7 @@ export const hi: Messages = {
   TUTOR: 'ट्यूशन शिक्षक',
   DELIVERY: 'डिलीवरी का काम',
   SHG: 'स्वयं सहायता समूह',
+  CONSTRUCTION: 'निर्माण श्रमिक',
   OTHER_WORK: 'दूसरा काम',
   workTitle: 'आपके काम के बारे में',
   experience: 'कितने समय से काम कर रहे हैं?',

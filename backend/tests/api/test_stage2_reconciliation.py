@@ -1,6 +1,8 @@
 from datetime import UTC, date, datetime
+from io import BytesIO
 from uuid import uuid4
 
+from PIL import Image, ImageDraw
 from psycopg.types.json import Jsonb
 
 from app.ingestion.documents.receipt_file import Line
@@ -75,14 +77,17 @@ def test_committed_stage1_work_is_consumed_into_snapshot_and_evidence_actions(cl
     assert db.execute("select count(*) from stage2_payment_claim_links where worker_id=%s and payment_claim_id=%s",(worker_id,payment_id)).fetchone()[0]==1
     assert db.execute("select count(*) from stage2_payment_identities where worker_id=%s",(worker_id,)).fetchone()[0]==1
     assert db.execute("select count(*) from stage2_assessments where worker_id=%s and aggregate_id=%s",(worker_id,work_id)).fetchone()[0]==1
+    assert db.execute("select count(*) from stage2_relationships where worker_id=%s and from_id=%s and relationship='HAS_ASSESSMENT'",(worker_id,work_id)).fetchone()[0]==1
     inbox = client.get("/api/v1/stage2/inbox", headers=headers)
     assert inbox.status_code == 200
     action=next(item for item in inbox.json() if item["reason_code"] == "EVIDENCE_AMOUNT_MISMATCH")
+    assert action["work_event_id"] == str(work_id)
+    assert action["target_claim_version"] == 1
     response=client.post(f"/api/v1/stage2/inbox/{action['id']}/responses",headers=headers,json={
         "clientRequestId":str(uuid4()),"relatedVersion":action["related_version"],"choice":"KEEP_DECLARATION","note":"Cash received"})
     assert response.status_code==200,response.text
     assert response.json()["claim_changed"] is False
-    assert db.execute("select status from income_inbox_actions where id=%s",(action["id"],)).fetchone()[0]=="RESOLVED"
+    assert db.execute("select status from income_inbox_actions where id=%s",(action["id"],)).fetchone()[0]=="IN_PROGRESS"
     reassessed = client.get(f"/api/v1/stage2/work-events/{work_id}/snapshot", headers=headers)
     assert reassessed.status_code == 200
     assert reassessed.json()["worker_review_responses"][0]["choice"] == "KEEP_DECLARATION"
@@ -125,6 +130,13 @@ def test_rbi_household_fixture_is_persisted_without_counting_internal_transfer(c
     assert profile.json()["household_assessment"]["annual_income_paise"]==24000000
     assert profile.json()["household_assessment"]["monthly_income_denominator_paise"]==2000000
     assert profile.json()["household_assessment"]["repayment_policy_result"]=="WITHIN_LIMIT"
+    household_graph = client.get("/api/v1/stage2/graph/household", headers=headers)
+    assert household_graph.status_code == 200, household_graph.text
+    assert {"HOUSEHOLD", "HOUSEHOLD_MEMBER", "INCOME_DECLARATION", "HOUSEHOLD_ASSESSMENT"} <= {
+        node["type"] for node in household_graph.json()["nodes"]}
+    assert any(edge["relationship"] == "EXCLUDED_FROM_HOUSEHOLD_EARNINGS" for edge in household_graph.json()["edges"])
+    other_headers = log_in("+919876543205")
+    assert client.get("/api/v1/stage2/graph/household", headers=other_headers).status_code == 404
 
 
 def test_household_linked_member_without_consent_is_rejected(client, log_in):
@@ -133,6 +145,36 @@ def test_household_linked_member_without_consent_is_rejected(client, log_in):
         "members":[{"relationship":"SPOUSE","linkedWorkerId":str(uuid4()),"earningStatus":"EARNING","consentStatus":"NOT_CONSENTED"}]
     })
     assert response.status_code == 422
+
+
+def test_household_links_owned_receipts_without_adding_historical_estimate_twice(client, log_in, db):
+    headers = log_in("+919876543207")
+    stream = client.post("/api/v1/stage1/income-streams", headers=headers,
+        json={"occupationCode": "TUTOR", "label": "Tuition"}).json()
+    work_id, line_id, payment_id = uuid4(), uuid4(), uuid4()
+    saved = client.post("/api/v1/stage1/captures/work", headers=headers, json={
+        "envelope": {"clientRequestId": str(uuid4()), "capturedAt": datetime.now(UTC).isoformat()},
+        "incomeStreamId": stream["id"], "workEventId": str(work_id),
+        "lineItems": [{"id": str(line_id), "serviceLabel": "Home tuition", "agreedAmountPaise": 90000}],
+        "payments": [{"id": str(payment_id), "amountPaise": 90000, "paymentMethod": "UPI"}],
+        "allocations": [{"paymentClaimId": str(payment_id), "workLineItemId": str(line_id), "allocatedPaise": 90000}],
+    })
+    assert saved.status_code == 201, saved.text
+    body = {"monthlyExistingRepaymentPaise": 0, "members": [{"relationship": "SELF", "earningStatus": "EARNING",
+        "incomeSources": [{"category": "BUSINESS", "activeMonths": 8, "historicalMonthlyAmountPaise": 1500000,
+                           "knownStatus": "KNOWN", "sourceClaimIds": [str(payment_id), str(payment_id)]}]}]}
+    result = client.post("/api/v1/stage2/household-assessments", headers=headers, json=body)
+    assert result.status_code == 201, result.text
+    assert result.json()["annual_income_paise"] == 12000000
+    context = result.json()["observed_financial_context"]
+    assert context["reported_receipts_paise"] == 90000
+    assert context["unique_source_claim_count"] == 1
+    assert context["repeated_source_claim_ids"] == [str(payment_id)]
+    profile = client.get("/api/v1/stage2/financial-profile", headers=headers).json()
+    assert profile["household_assessment"]["observed_financial_context"]["reported_receipts_paise"] == 90000
+    other = log_in("+919876543206")
+    forbidden = client.post("/api/v1/stage2/household-assessments", headers=other, json=body)
+    assert forbidden.status_code == 422
 
 
 def test_unreported_household_debts_remain_unknown_in_policy_screen(client, log_in):
@@ -315,3 +357,151 @@ def test_dairy_quantity_rate_mismatch_creates_explainable_review(client, log_in,
     assert snapshot["work_lines"][0]["unit_rate_paise"] == 4000
     assert any(item["reason_code"] == "DAIRY_QUANTITY_RATE_MISMATCH" for item in snapshot["findings"])
     assert any(item["reason_code"] == "DAIRY_QUANTITY_RATE_MISMATCH" for item in client.get("/api/v1/stage2/inbox", headers=headers).json())
+
+
+def test_receipt_and_bank_reference_link_one_claim_without_merging_equal_payment(client, log_in, db):
+    headers = log_in("+919876543211")
+    stream = client.post("/api/v1/stage1/income-streams", headers=headers,
+        json={"occupationCode": "TAILOR", "label": "Tailoring"}).json()
+    work_id, line_id, first_id, second_id = uuid4(), uuid4(), uuid4(), uuid4()
+    saved = client.post("/api/v1/stage1/captures/work", headers=headers, json={
+        "envelope": {"clientRequestId": str(uuid4()), "capturedAt": datetime.now(UTC).isoformat()},
+        "incomeStreamId": stream["id"], "workEventId": str(work_id),
+        "lineItems": [{"id": str(line_id), "serviceLabel": "Alterations", "agreedAmountPaise": 80000}],
+        "payments": [{"id": str(first_id), "amountPaise": 40000, "paymentMethod": "UPI"},
+                     {"id": str(second_id), "amountPaise": 40000, "paymentMethod": "UPI"}],
+        "allocations": [{"paymentClaimId": str(first_id), "workLineItemId": str(line_id), "allocatedPaise": 40000},
+                        {"paymentClaimId": str(second_id), "workLineItemId": str(line_id), "allocatedPaise": 40000}],
+    })
+    assert saved.status_code == 201, saved.text
+    image = Image.new("RGB", (500, 140), "white")
+    draw = ImageDraw.Draw(image)
+    draw.text((10, 5), "DEMO DATA - NOT REAL", fill="black")
+    draw.text((10, 45), "Payment received UPI INR 400.00", fill="black")
+    draw.text((10, 90), "UTR : 123456789012", fill="black")
+    image = image.resize((1500, 420))
+    raw = BytesIO()
+    image.save(raw, format="PNG")
+    uploaded = client.post("/api/v1/stage1/evidence", headers=headers,
+        data={"target_type": "PAYMENT_CLAIM", "target_id": str(first_id), "claim_version": "1", "assertion": "synthetic receipt"},
+        files={"file": ("demo.png", raw.getvalue(), "image/png")})
+    assert uploaded.status_code == 200, uploaded.text
+    imported = client.post("/api/v1/stage1/imports/csv", headers=headers,
+        data={"client_request_id": str(uuid4()), "source_name": "Synthetic bank observation"},
+        files={"file": ("statement.csv", b"date,description,amount,direction,reference\n2026-11-02,Customer transfer,400.00,CREDIT,123456789012\n", "text/csv")})
+    assert imported.status_code == 201, imported.text
+    link = client.post(f"/api/v1/stage1/work-events/{work_id}/confirmation-links",
+        headers=headers, json={"language": "en"})
+    assert link.status_code == 201, link.text
+    response = client.post(link.json()["path"], data={"response": "CONFIRMED", "note": "I paid for the work"})
+    assert response.status_code == 200, response.text
+    for _ in range(20):
+        if not stage2.process_one(db, client.app.state.settings.files_dir):
+            break
+    worker = db.execute("select id from workers where phone=%s", ("+919876543211",)).fetchone()[0]
+    identities = db.execute("""select p.id,i.id,i.status from payment_claims p
+        join stage2_payment_claim_links l on l.worker_id=p.worker_id and l.payment_claim_id=p.id
+        join stage2_payment_identities i on i.worker_id=l.worker_id and i.id=l.payment_identity_id
+        where p.worker_id=%s order by p.id""", (worker,)).fetchall()
+    assert len(identities) == 2
+    assert identities[0][1] != identities[1][1]
+    first_identity = next(row for row in identities if row[0] == first_id)
+    second_identity = next(row for row in identities if row[0] == second_id)
+    assert first_identity[2] == "ESTABLISHED"
+    assert second_identity[2] == "UNRESOLVED"
+    links = db.execute("""select n.source_type,l.relationship from stage2_payment_observation_links l
+        join stage2_normalized_observations n on n.worker_id=l.worker_id and n.id=l.normalized_observation_id
+        where l.worker_id=%s and l.payment_identity_id=%s""", (worker, first_identity[1])).fetchall()
+    assert ("OCR", "REPRESENTS") in links
+    assert ("CSV", "REPRESENTS") in links
+    snapshot = client.get(f"/api/v1/stage2/work-events/{work_id}/snapshot", headers=headers).json()
+    assert snapshot["reported_received_paise"] == 80000
+    assert snapshot["outstanding_paise"] == 0
+    assert sum(p["amount_paise"] for p in snapshot["payment_claims"]) == 80000
+    graph = client.get(f"/api/v1/stage2/graph/{work_id}", headers=headers).json()
+    assert {"PAYMENT_IDENTITY", "CUSTOMER_ASSERTION", "SOURCE_OBSERVATION"} <= {node["type"] for node in graph["nodes"]}
+    assert any(edge["relationship"] == "REPRESENTS" and edge["to_id"] == str(first_identity[1]) for edge in graph["edges"])
+    assert any(edge["relationship"] == "DERIVED_FROM" and edge["status"] == "SAME_SOURCE" for edge in graph["edges"])
+    profile = client.get("/api/v1/stage2/financial-profile", headers=headers).json()
+    assert profile["reported_received_paise"] == 80000
+    assert profile["established_canonical_receipts_paise"] == 40000
+    assert profile["established_canonical_payment_count"] == 1
+    worker_graph = client.get("/api/v1/stage2/graph/worker", headers=headers)
+    assert worker_graph.status_code == 200
+    assert {"WORKER", "PAYMENT_IDENTITY"} <= {node["type"] for node in worker_graph.json()["nodes"]}
+    bank_observation = db.execute("""select n.id from stage2_normalized_observations n
+        where n.worker_id=%s and n.source_type='CSV' and n.source_reference='123456789012'""", (worker,)).fetchone()[0]
+    rejected = client.post(f"/api/v1/stage2/payment-matches/{first_identity[1]}/reject", headers=headers,
+        json={"observationId": str(bank_observation), "note": "This bank row belongs to a different source"})
+    assert rejected.status_code == 200, rejected.text
+    assert rejected.json()["status"] == "REJECTED"
+    assert client.post(f"/api/v1/stage2/payment-matches/{first_identity[1]}/reject", headers=headers,
+        json={"observationId": str(bank_observation), "note": "Already reviewed"}).json()["idempotent"] is True
+    after = client.get("/api/v1/stage2/financial-profile", headers=headers).json()
+    assert after["reported_received_paise"] == 80000
+    assert after["established_canonical_receipts_paise"] == 0
+    assert any(edge["relationship"] == "REJECTED_MATCH" for edge in client.get(
+        f"/api/v1/stage2/graph/{work_id}", headers=headers).json()["edges"])
+    other = log_in("+919876543202")
+    assert client.post(f"/api/v1/stage2/payment-matches/{first_identity[1]}/reject", headers=other,
+        json={"observationId": str(bank_observation), "note": "not my match"}).status_code == 404
+
+
+def test_reused_receipt_across_incompatible_claims_creates_review_not_new_income(client, log_in, db, monkeypatch):
+    headers = log_in("+919876543204")
+    stream = client.post("/api/v1/stage1/income-streams", headers=headers,
+        json={"occupationCode": "TAILOR", "label": "Tailoring"}).json()
+    work_id, line_id, first_id, second_id = uuid4(), uuid4(), uuid4(), uuid4()
+    saved = client.post("/api/v1/stage1/captures/work", headers=headers, json={
+        "envelope": {"clientRequestId": str(uuid4()), "capturedAt": datetime.now(UTC).isoformat()},
+        "incomeStreamId": stream["id"], "workEventId": str(work_id),
+        "lineItems": [{"id": str(line_id), "serviceLabel": "Blouse", "agreedAmountPaise": 90000}],
+        "payments": [{"id": str(first_id), "amountPaise": 40000, "paymentMethod": "UPI"},
+                     {"id": str(second_id), "amountPaise": 50000, "paymentMethod": "UPI"}],
+        "allocations": [{"paymentClaimId": str(first_id), "workLineItemId": str(line_id), "allocatedPaise": 40000},
+                        {"paymentClaimId": str(second_id), "workLineItemId": str(line_id), "allocatedPaise": 50000}],
+    })
+    assert saved.status_code == 201, saved.text
+    raw = b"\x89PNG\r\n\x1a\nsynthetic shared receipt"
+    for claim in (first_id, second_id):
+        uploaded = client.post("/api/v1/stage1/evidence", headers=headers,
+            data={"target_type": "PAYMENT_CLAIM", "target_id": str(claim), "claim_version": "1",
+                  "assertion": "synthetic shared receipt"},
+            files={"file": ("demo.png", raw, "image/png")})
+        assert uploaded.status_code == 200, uploaded.text
+    monkeypatch.setattr(stage2, "read_lines", lambda _: [Line("Payment received UPI INR 400.00", 20)])
+    for _ in range(20):
+        if not stage2.process_one(db, client.app.state.settings.files_dir):
+            break
+    snapshot = client.get(f"/api/v1/stage2/work-events/{work_id}/snapshot", headers=headers).json()
+    assert snapshot["reported_received_paise"] == 90000
+    assert any(item["reason_code"] == "EVIDENCE_REUSED_ACROSS_CLAIMS" for item in snapshot["findings"])
+    assert any(item["reason_code"] == "EVIDENCE_REUSED_ACROSS_CLAIMS" for item in client.get("/api/v1/stage2/inbox", headers=headers).json())
+
+
+def test_recurring_tuition_same_payer_and_amount_keeps_distinct_payments(client, log_in, db):
+    headers = log_in("+919876543203")
+    stream = client.post("/api/v1/stage1/income-streams", headers=headers,
+        json={"occupationCode": "TUTOR", "label": "Home tuition"}).json()
+    works = []
+    for index in range(2):
+        work_id, line_id, payment_id = uuid4(), uuid4(), uuid4()
+        saved = client.post("/api/v1/stage1/captures/work", headers=headers, json={
+            "envelope": {"clientRequestId": str(uuid4()), "capturedAt": datetime.now(UTC).isoformat()},
+            "incomeStreamId": stream["id"], "workEventId": str(work_id),
+            "counterparty": {"displayName": "Recurring tuition family"},
+            "lineItems": [{"id": str(line_id), "serviceLabel": f"Tuition period {index + 1}", "agreedAmountPaise": 90000}],
+            "payments": [{"id": str(payment_id), "amountPaise": 90000, "paymentMethod": "UPI"}],
+            "allocations": [{"paymentClaimId": str(payment_id), "workLineItemId": str(line_id), "allocatedPaise": 90000}],
+        })
+        assert saved.status_code == 201, saved.text
+        works.append(work_id)
+    for _ in range(12):
+        if not stage2.process_one(db, client.app.state.settings.files_dir):
+            break
+    profile = client.get("/api/v1/stage2/financial-profile", headers=headers).json()
+    assert profile["reported_received_paise"] == 180000
+    assert profile["unique_received_claim_count"] == 2
+    assert profile["unresolved_payment_identity_count"] == 2
+    assert all(not any(f["category"] == "CONTRADICTION" for f in client.get(
+        f"/api/v1/stage2/work-events/{work_id}/snapshot", headers=headers).json()["findings"]) for work_id in works)

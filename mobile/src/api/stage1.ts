@@ -265,7 +265,9 @@ export async function attachEvidence(
   targetId: string,
   uri: string,
   fileName: string,
-  mimeType: string | null
+  mimeType: string | null,
+  targetType: 'WORK_EVENT' | 'PAYMENT_CLAIM' = 'WORK_EVENT',
+  claimVersion = 1,
 ): Promise<EvidenceAttachResult> {
   const form = new FormData();
   form.append('file', {
@@ -273,9 +275,9 @@ export async function attachEvidence(
     name: fileName || 'supporting-image.jpg',
     type: mimeType || 'image/jpeg',
   } as unknown as Blob);
-  form.append('target_type', 'WORK_EVENT');
+  form.append('target_type', targetType);
   form.append('target_id', targetId);
-  form.append('claim_version', '1');
+  form.append('claim_version', String(claimVersion));
   form.append('assertion', 'Supporting evidence for this work claim');
   const response = await fetch(`${apiBaseUrl()}/stage1/evidence`, {
     method: 'POST',
