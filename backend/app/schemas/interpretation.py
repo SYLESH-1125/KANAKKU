@@ -85,6 +85,9 @@ class InterpretTextResponse(Model):
 class TranscriptResponse(Model):
     transcript: str
     language: Literal["ta", "hi", "en"] | None
+    speaking_language: Literal["en", "ta", "mixed", "hi"]
+    effective_language: Literal["en", "ta", "hi"]
+    language_review_required: bool = False
     duration_seconds: float = Field(ge=0, le=120)
     provider: Literal["faster_whisper"]
     model: str

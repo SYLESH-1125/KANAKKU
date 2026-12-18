@@ -143,10 +143,16 @@ async def interpret_text_candidate(
     review_reasons: list[str] = []
     if not safe:
         labels = {
-            "customer": "Add the customer name.", "service": "Choose the work or service.",
-            "agreed_amount": "Enter the agreed work amount.", "payment": "Check the payment details.",
-            "intent": "Choose what kind of activity this is.",
-        }
+            "en": {"customer": "Add the customer name.", "service": "Choose the work or service.",
+                   "agreed_amount": "Enter the agreed work amount.", "payment": "Check the payment details.",
+                   "intent": "Choose what kind of activity this is."},
+            "ta": {"customer": "வாடிக்கையாளர் பெயரைச் சேர்க்கவும்.", "service": "வேலை அல்லது சேவையைத் தேர்ந்தெடுக்கவும்.",
+                   "agreed_amount": "ஒப்புக்கொண்ட வேலைத் தொகையை உள்ளிடவும்.", "payment": "பண விவரங்களைச் சரிபார்க்கவும்.",
+                   "intent": "இந்தப் பதிவின் வகையைத் தேர்ந்தெடுக்கவும்."},
+            "hi": {"customer": "ग्राहक का नाम जोड़ें।", "service": "काम या सेवा चुनें।",
+                   "agreed_amount": "तय की गई काम की राशि दर्ज करें।", "payment": "भुगतान विवरण जाँचें।",
+                   "intent": "इस गतिविधि का प्रकार चुनें।"},
+        }[body.language or "en"]
         review_reasons = [labels[field] for field in dict.fromkeys(candidate.unresolved_fields) if field in labels]
         if candidate.agreed_amount_paise is None and labels["agreed_amount"] not in review_reasons:
             review_reasons.append(labels["agreed_amount"])
@@ -155,11 +161,15 @@ async def interpret_text_candidate(
         if not candidate.work_description and labels["service"] not in review_reasons:
             review_reasons.append(labels["service"])
         if candidate.intent not in safe_intents:
-            review_reasons.append("Review the activity type before recording work.")
+            review_reasons.append(labels["intent"])
         if candidate.conflicting_fields or validation_issues:
-            review_reasons.append("Check details that do not agree with the recording.")
+            review_reasons.append({"en": "Check details that do not agree with the recording.",
+                                   "ta": "பதிவுடன் பொருந்தாத விவரங்களைச் சரிபார்க்கவும்.",
+                                   "hi": "रिकॉर्डिंग से अलग विवरण जाँचें।"}[body.language or "en"])
         if not review_reasons:
-            review_reasons.append("Complete the missing work and payment details before saving.")
+            review_reasons.append({"en": "Complete the missing work and payment details before saving.",
+                                   "ta": "சேமிப்பதற்கு முன் விடுபட்ட வேலை மற்றும் பண விவரங்களை நிரப்பவும்.",
+                                   "hi": "सहेजने से पहले छूटे हुए काम और भुगतान विवरण भरें।"}[body.language or "en"])
     if settings.is_development:
         _voice_log.info("[VALIDATION][%s] draft_ready safe=%s issues=%d total_ms=%d", correlation,
                         safe,
@@ -188,6 +198,8 @@ async def interpret_text_candidate(
 async def transcribe_voice(
     settings: AppSettings, worker: Worker, file: Annotated[UploadFile, File()],
     request_id: Annotated[UUID | None, Header(alias="X-Voice-Request-ID")] = None,
+    speaking_language: Annotated[Literal["en", "ta", "mixed", "hi"], Header(alias="X-Speaking-Language")] = "en",
+    app_language: Annotated[Literal["en", "ta", "hi"], Header(alias="X-App-Language")] = "en",
 ) -> TranscriptResponse:
     correlation = str(request_id or uuid4())
     started = time.perf_counter()
@@ -202,7 +214,8 @@ async def transcribe_voice(
         if settings.is_development:
             _voice_log.info("[VOICE][%s] upload_received bytes=%d duration_ms=%d", correlation, size,
                             round((time.perf_counter() - started) * 1000))
-        result = await transcribe_audio(b"".join(chunks), FilePath(file.filename or "audio").name, settings, correlation)
+        result = await transcribe_audio(b"".join(chunks), FilePath(file.filename or "audio").name, settings,
+                                        correlation, speaking_language, app_language)
         if settings.is_development:
             _voice_log.info(
                 "[VOICE][%s] transcription_complete provider=%s model=%s duration_s=%s bytes=%d latency_ms=%d",

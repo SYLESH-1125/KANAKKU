@@ -177,6 +177,18 @@ def test_mixed_tamil_english_split_receipt_and_unreceived_balance():
     assert not candidate.conflicting_fields
 
 
+def test_english_spoken_split_payment_text_keeps_two_receipts():
+    candidate = interpret_financial_text(
+        "I stitched a blouse for Lakshmi for 1500 rupees. "
+        "I received 500 cash and 400 through GPay. 600 is still pending."
+    )
+    assert candidate.customer_name == "Lakshmi"
+    assert candidate.agreed_amount_paise == 150000
+    assert [(payment.amount_paise, payment.payment_method) for payment in candidate.payments] == [
+        (50000, "CASH"), (40000, "UPI")]
+    assert candidate.agreed_amount_paise - sum(payment.amount_paise for payment in candidate.payments) == 60000
+
+
 def test_repeated_equal_payment_values_are_not_automatically_duplicates():
     candidate = interpret_financial_text("Blouse stitching total 800 received 400 cash and 400 cash")
     assert [payment.amount_paise for payment in candidate.payments] == [40000, 40000]

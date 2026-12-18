@@ -6,6 +6,7 @@ import os
 import tempfile
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from uuid import uuid4
 
@@ -20,6 +21,18 @@ _MODEL_KEY: tuple[str, str, str] | None = None
 _MODEL_LOCK = threading.Lock()
 _INFERENCE_LOCK = threading.Semaphore(1)
 _log = logging.getLogger("uvicorn.error")
+SPEAKING_LANGUAGES = {"en": "en", "ta": "ta", "mixed": "ta", "hi": "hi", "auto": None}
+
+
+def _language_review_required(transcript: str, speaking_language: str) -> bool:
+    letters = [char for char in transcript if unicodedata.category(char).startswith("L")]
+    if not letters:
+        return True
+    devanagari = sum("\u0900" <= char <= "\u097f" for char in letters)
+    tamil = sum("\u0b80" <= char <= "\u0bff" for char in letters)
+    if speaking_language not in {"hi", "auto"} and devanagari >= 3 and devanagari / len(letters) > 0.2:
+        return True
+    return speaking_language == "en" and tamil >= 3 and tamil / len(letters) > 0.2
 
 
 def _has_audio_signature(data: bytes) -> bool:
@@ -67,7 +80,8 @@ def _model(settings: Settings, request_id: str | None = None):
         return _MODEL
 
 
-def _transcribe_file(path: Path, settings: Settings, request_id: str | None = None) -> dict:
+def _transcribe_file(path: Path, settings: Settings, request_id: str | None = None,
+                     speaking_language: str = "auto", app_language: str = "en") -> dict:
     if not settings.enable_local_asr:
         raise Problem(503, "ASR_DISABLED", "Local speech recognition is turned off.")
     if settings.asr_provider != "faster_whisper":
@@ -84,12 +98,14 @@ def _transcribe_file(path: Path, settings: Settings, request_id: str | None = No
                 raise Problem(413, "AUDIO_TOO_LONG", "Record an audio clip of two minutes or less.")
             model = _model(settings, request_id)
             inference_started = time.perf_counter()
+            effective_language = SPEAKING_LANGUAGES[speaking_language]
             if settings.is_development:
-                _log.info("[ASR][%s] transcription_started", request_id or "local")
+                _log.info("[ASR][%s] transcription_started app_locale=%s speaking=%s effective=%s task=transcribe",
+                          request_id or "local", app_language, speaking_language, effective_language or "auto")
             segments, info = model.transcribe(
                 audio,
                 task="transcribe",
-                language=None,
+                language=effective_language,
                 beam_size=5,
                 vad_filter=True,
                 vad_parameters={"min_silence_duration_ms": 1000},
@@ -98,8 +114,13 @@ def _transcribe_file(path: Path, settings: Settings, request_id: str | None = No
             if info.duration > MAX_AUDIO_SECONDS:
                 raise Problem(413, "AUDIO_TOO_LONG", "Record an audio clip of two minutes or less.")
             transcript = " ".join(segment.text.strip() for segment in segments).strip()
+            language_review_required = _language_review_required(transcript, speaking_language)
             if settings.is_development:
-                _log.info("[ASR][%s] transcription_completed duration_ms=%d", request_id or "local", round((time.perf_counter() - inference_started) * 1000))
+                _log.info("[ASR][%s] transcription_completed duration_ms=%d reported_language=%s detection_performed=%s probability=%s language_review=%s",
+                          request_id or "local", round((time.perf_counter() - inference_started) * 1000),
+                          info.language if info.language else "unknown", speaking_language == "auto",
+                          round(float(info.language_probability), 2) if speaking_language == "auto" and getattr(info, "language_probability", None) is not None else "not_applicable",
+                          language_review_required)
         except Problem:
             raise
         except Exception:  # noqa: BLE001 - decoder and model errors need a manual-entry fallback
@@ -109,6 +130,9 @@ def _transcribe_file(path: Path, settings: Settings, request_id: str | None = No
         return {
             "transcript": transcript[:12000],
             "language": info.language if info.language in {"ta", "hi", "en"} else None,
+            "speakingLanguage": speaking_language,
+            "effectiveLanguage": effective_language,
+            "languageReviewRequired": language_review_required,
             "durationSeconds": min(round(float(info.duration), 1), MAX_AUDIO_SECONDS),
             "provider": "faster_whisper",
             "model": settings.asr_model,
@@ -116,7 +140,10 @@ def _transcribe_file(path: Path, settings: Settings, request_id: str | None = No
         }
 
 
-async def transcribe_audio(data: bytes, filename: str, settings: Settings, request_id: str | None = None) -> dict:
+async def transcribe_audio(data: bytes, filename: str, settings: Settings, request_id: str | None = None,
+                           speaking_language: str = "auto", app_language: str = "en") -> dict:
+    if speaking_language not in SPEAKING_LANGUAGES or app_language not in {"en", "ta", "hi"}:
+        raise Problem(422, "VOICE_LANGUAGE_INVALID", "Choose a supported speaking language.")
     suffix = Path(filename).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS or not _has_audio_signature(data):
         raise Problem(422, "INVALID_AUDIO", "Upload a supported audio recording.")
@@ -131,7 +158,8 @@ async def transcribe_audio(data: bytes, filename: str, settings: Settings, reque
             path = Path(handle.name)
             handle.write(data)
         assert path is not None
-        return await asyncio.to_thread(_transcribe_file, path, settings, request_id or str(uuid4()))
+        return await asyncio.to_thread(_transcribe_file, path, settings, request_id or str(uuid4()),
+                                       speaking_language, app_language)
     finally:
         if path is not None:
             path.unlink(missing_ok=True)
