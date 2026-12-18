@@ -2,9 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from app.services.stage4_opportunities import loan_illustration, match, savings_illustration
 from app.services.rbi_household import screen_microfinance
-
+from app.services.stage4_opportunities import loan_illustration, match, savings_illustration
 
 SNAPSHOT = {'occupations': {'TAILOR': {}}, 'overview': {'business_expenses_paise': 120000},
             'stability': {'average_recorded_monthly_paise': 2000000, 'recorded_month_count': 12},

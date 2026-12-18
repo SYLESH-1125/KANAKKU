@@ -27,7 +27,7 @@ const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1)
 
 export function Stage4Passport() {
   const token = useSession(s => s.session?.token);
-  const [months, setMonths] = useState<'3' | '6' | '12'>('6');
+  const [months, setMonths] = useState<'3' | '6' | '12' | '24'>('6');
   const [sections, setSections] = useState<Section[]>(['worker_profile', 'occupation_breakdown', 'income_overview', 'monthly_income', 'expenses', 'income_stability', 'evidence_summary', 'unresolved_findings']);
   const [recipient, setRecipient] = useState('Demo Financial Reviewer');
   const [purpose, setPurpose] = useState('Financial review');
@@ -96,7 +96,7 @@ export function Stage4Passport() {
   const accessUrl = created?.url || created?.access_url;
   return <StackScreen>
     <ThemedText>Choose what a reviewer can see. Your recorded financial history remains under your control.</ThemedText>
-    <Choices label="Reporting period" value={months} onChange={v => { setMonths(v); invalidatePreview(); }} options={[{ value: '3', label: '3 months' }, { value: '6', label: '6 months' }, { value: '12', label: '12 months' }]} />
+    <Choices label="Reporting period" value={months} onChange={v => { setMonths(v); invalidatePreview(); }} options={[{ value: '3', label: '3 months' }, { value: '6', label: '6 months' }, { value: '12', label: '12 months' }, { value: '24', label: '24 months' }]} />
     <ThemedText variant="small">{start} to {end}</ThemedText>
     <ManyChoices label="Information to share" value={sections} onChange={v => { setSections(v); invalidatePreview(); }} options={allSections.map(([value, label]) => ({ value, label }))} />
     <Field label="Intended recipient" value={recipient} onChangeText={v => { setRecipient(v); invalidatePreview(); }} maxLength={100} />

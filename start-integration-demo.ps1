@@ -19,6 +19,7 @@ $env:KANAKKU_ASR_CACHE_DIR = Join-Path $primary '.tools\huggingface\hub'
 $env:HF_HOME = Join-Path $primary '.tools\huggingface'
 $env:KANAKKU_ENABLE_STAGE2_WORKER = 'false'
 $env:KANAKKU_CORS_ORIGINS = "http://$lan`:8095,http://localhost:8095,http://127.0.0.1:8095"
+$env:KANAKKU_REVIEWER_BASE_URL = "http://$lan`:8015"
 $env:EXPO_PUBLIC_API_URL = "http://$lan`:8015"
 $env:EXPO_PUBLIC_API_PORT = '8015'
 $env:REACT_NATIVE_PACKAGER_HOSTNAME = $lan
@@ -28,6 +29,8 @@ if (-not (Test-Path -LiteralPath (Join-Path $mobile 'node_modules\.bin\expo.cmd'
     throw 'Mobile dependencies are unavailable. Prepare an isolated dependency resolution first.'
 }
 Set-Location -LiteralPath $backend
+& $py -c 'import reportlab; print("ReportLab", reportlab.Version)'
+if ($LASTEXITCODE -ne 0) { throw 'ReportLab is unavailable in the integration Python runtime.' }
 & $py -m app.db.migrate
 if ($LASTEXITCODE -ne 0) { throw 'Database migration failed.' }
 & $py -m scripts.seed_integration_demo

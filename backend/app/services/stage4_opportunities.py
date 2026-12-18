@@ -1,41 +1,41 @@
 """Educational opportunity matching and deterministic planning illustrations."""
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import ROUND_HALF_UP, Decimal
 
 from app.services.rbi_household import screen_microfinance
 
 CATALOG = (
-    dict(id='pm-vishwakarma', name='PM Vishwakarma', category='Work and skills',
-         description='Support for artisans working in specified traditional trades.',
-         occupations=('TAILOR', 'CARPENTER', 'POTTER', 'BARBER', 'BLACKSMITH', 'GOLDSMITH', 'COBBLER', 'MASON', 'WASHERMAN'),
-         questions=('age', 'traditional_trade', 'citizenship'), documents=('Identity document', 'Trade information'),
-         source='https://pmvishwakarma.gov.in/', source_note='Check current trade and registration conditions with a Common Service Centre.'),
-    dict(id='pm-svanidhi', name='PM SVANidhi', category='Work and credit',
-         description='Working capital support information for street vendors.', occupations=('VENDOR', 'STREET_VENDOR'),
-         questions=('street_vendor_status', 'local_authority_document'), documents=('Street vending certificate or local authority record', 'Identity document'),
-         source='https://pmsvanidhi.mohua.gov.in/', source_note='Confirm current terms and local authority documentation on the official portal.'),
-    dict(id='pmmy', name='Pradhan Mantri MUDRA Yojana', category='Work and credit',
-         description='Institutional credit route for eligible micro enterprises; lender decides applications.',
-         occupations=('TAILOR', 'DELIVERY', 'DAIRY', 'VENDOR', 'STREET_VENDOR', 'OTHER'),
-         questions=('business_purpose',), documents=('Identity document', 'Business purpose and cost estimate', 'Financial history'),
-         source='https://www.financialservices.gov.in/pradhan-mantri-mudra-yojana-pmmy', source_note='Apply through a participating lending institution.'),
-    dict(id='apy', name='Atal Pension Yojana', category='Pension',
-         description='Contributory pension information for eligible bank account holders.', occupations=(),
-         questions=('age', 'citizenship', 'bank_account', 'income_tax_payer'), documents=('Bank account', 'Identity document'),
-         source='https://jansuraksha.gov.in/Files/APY/ENGLISH/APY.pdf', source_note='Check contribution and enrolment details with a participating bank.'),
-    dict(id='pmjjby', name='Pradhan Mantri Jeevan Jyoti Bima Yojana', category='Insurance',
-         description='Life insurance information through participating banks and post offices.', occupations=(),
-         questions=('age', 'bank_account'), documents=('Bank or post office account', 'Identity document'),
-         source='https://jansuraksha.gov.in/Files/PMJJBY/ENGLISH/Rules.pdf', source_note='Verify current enrolment terms with the account provider.'),
-    dict(id='pmsby', name='Pradhan Mantri Suraksha Bima Yojana', category='Insurance',
-         description='Accident insurance information through participating banks and post offices.', occupations=(),
-         questions=('age', 'bank_account'), documents=('Bank or post office account', 'Identity document'),
-         source='https://jansuraksha.gov.in/Files/PMSBY/English/Rules.pdf', source_note='Verify current enrolment terms with the account provider.'),
-    dict(id='tn-welfare', name='Tamil Nadu Unorganised Workers Welfare Boards', category='Worker welfare',
-         description='State worker welfare registration and assistance information.', occupations=(),
-         questions=('state', 'worker_board', 'registration_status'), documents=('Identity document', 'Work and residence information'),
-         source='https://tnuwwb.tn.gov.in/', source_note='Confirm board, registration and assistance rules on the official portal.'),
+    {'id': 'pm-vishwakarma', 'name': 'PM Vishwakarma', 'category': 'Work and skills',
+         'description': 'Support for artisans working in specified traditional trades.',
+         'occupations': ('TAILOR', 'CARPENTER', 'POTTER', 'BARBER', 'BLACKSMITH', 'GOLDSMITH', 'COBBLER', 'MASON', 'WASHERMAN'),
+         'questions': ('age', 'traditional_trade', 'citizenship'), 'documents': ('Identity document', 'Trade information'),
+         'source': 'https://pmvishwakarma.gov.in/', 'source_note': 'Check current trade and registration conditions with a Common Service Centre.'},
+    {'id': 'pm-svanidhi', 'name': 'PM SVANidhi', 'category': 'Work and credit',
+         'description': 'Working capital support information for street vendors.', 'occupations': ('VENDOR', 'STREET_VENDOR'),
+         'questions': ('street_vendor_status', 'local_authority_document'), 'documents': ('Street vending certificate or local authority record', 'Identity document'),
+         'source': 'https://pmsvanidhi.mohua.gov.in/', 'source_note': 'Confirm current terms and local authority documentation on the official portal.'},
+    {'id': 'pmmy', 'name': 'Pradhan Mantri MUDRA Yojana', 'category': 'Work and credit',
+         'description': 'Institutional credit route for eligible micro enterprises; lender decides applications.',
+         'occupations': ('TAILOR', 'DELIVERY', 'DAIRY', 'VENDOR', 'STREET_VENDOR', 'OTHER'),
+         'questions': ('business_purpose',), 'documents': ('Identity document', 'Business purpose and cost estimate', 'Financial history'),
+         'source': 'https://www.financialservices.gov.in/pradhan-mantri-mudra-yojana-pmmy', 'source_note': 'Apply through a participating lending institution.'},
+    {'id': 'apy', 'name': 'Atal Pension Yojana', 'category': 'Pension',
+         'description': 'Contributory pension information for eligible bank account holders.', 'occupations': (),
+         'questions': ('age', 'citizenship', 'bank_account', 'income_tax_payer'), 'documents': ('Bank account', 'Identity document'),
+         'source': 'https://jansuraksha.gov.in/Files/APY/ENGLISH/APY.pdf', 'source_note': 'Check contribution and enrolment details with a participating bank.'},
+    {'id': 'pmjjby', 'name': 'Pradhan Mantri Jeevan Jyoti Bima Yojana', 'category': 'Insurance',
+         'description': 'Life insurance information through participating banks and post offices.', 'occupations': (),
+         'questions': ('age', 'bank_account'), 'documents': ('Bank or post office account', 'Identity document'),
+         'source': 'https://jansuraksha.gov.in/Files/PMJJBY/ENGLISH/Rules.pdf', 'source_note': 'Verify current enrolment terms with the account provider.'},
+    {'id': 'pmsby', 'name': 'Pradhan Mantri Suraksha Bima Yojana', 'category': 'Insurance',
+         'description': 'Accident insurance information through participating banks and post offices.', 'occupations': (),
+         'questions': ('age', 'bank_account'), 'documents': ('Bank or post office account', 'Identity document'),
+         'source': 'https://jansuraksha.gov.in/Files/PMSBY/English/Rules.pdf', 'source_note': 'Verify current enrolment terms with the account provider.'},
+    {'id': 'tn-welfare', 'name': 'Tamil Nadu Unorganised Workers Welfare Boards', 'category': 'Worker welfare',
+         'description': 'State worker welfare registration and assistance information.', 'occupations': (),
+         'questions': ('state', 'worker_board', 'registration_status'), 'documents': ('Identity document', 'Work and residence information'),
+         'source': 'https://tnuwwb.tn.gov.in/', 'source_note': 'Confirm board, registration and assistance rules on the official portal.'},
 )
 
 
@@ -84,8 +84,8 @@ def loan_illustration(amount_paise: int, annual_rate_percent: Decimal, months: i
     principal = Decimal(amount_paise)
     rate = annual_rate_percent / Decimal(1200)
     payment = principal / months if rate == 0 else principal * rate / (1 - (1 + rate) ** (-months))
-    emi = int(payment.quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-    total_repayment = int((payment * months).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
+    emi = int(payment.quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    total_repayment = int((payment * months).quantize(Decimal(1), rounding=ROUND_HALF_UP))
     overview = snapshot['overview']
     stability = snapshot['stability']
     monthly = stability.get('average_recorded_monthly_paise')

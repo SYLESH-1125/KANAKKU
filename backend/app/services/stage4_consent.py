@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
 from psycopg import Connection
@@ -42,7 +42,7 @@ def create_grant(db: Connection, worker: UUID, recipient: str, purpose: str,
     projection = preview(db, worker, sections, start, end)
     token = secrets.token_urlsafe(32)
     grant_id = uuid4()
-    expires = datetime.now(timezone.utc) + timedelta(hours=expires_in_hours)
+    expires = datetime.now(UTC) + timedelta(hours=expires_in_hours)
     with db.transaction():
         db.execute('''insert into stage4_grants
             (id, worker_id, token_digest, recipient, purpose, sections,
@@ -63,7 +63,7 @@ def read_grant(db: Connection, token: str, action: str = 'VIEW') -> dict:
         row = db.execute('''select id, worker_id, recipient, purpose, snapshot, expires_at,
                                   revoked_at, sections, period_start, period_end
                            from stage4_grants where token_digest=%s for share''', (_digest(token),)).fetchone()
-        if row is None or row[6] is not None or row[5] <= datetime.now(timezone.utc):
+        if row is None or row[6] is not None or row[5] <= datetime.now(UTC):
             raise Problem(404, 'ACCESS_UNAVAILABLE', 'This access has expired or been revoked.')
         if 'authorized_household_summary' in row[7]:
             current = stage3.snapshot(db, row[1], row[8], row[9])

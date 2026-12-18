@@ -1,6 +1,11 @@
 from datetime import UTC, date, datetime
 from uuid import uuid4
 
+from fastapi.testclient import TestClient
+
+from app.core.config import get_settings
+from app.main import create_app
+
 
 def test_stage4_grant_snapshot_scope_revoke_and_clarification(client, log_in):
     owner = log_in('+919876543281')
@@ -84,3 +89,41 @@ def test_stage4_grant_does_not_expand_when_new_work_is_recorded(client, log_in):
     assert fresh != original
     shared = client.get(base + f"/review/{created['token']}/data").json()['snapshot']
     assert shared == original
+
+
+def test_stage4_grant_clarification_and_revoke_survive_app_restart(client, log_in):
+    owner = log_in('+919876543285')
+    today = date.today().isoformat()
+    body = {'recipient': 'Synthetic reviewer', 'purpose': 'Restart check',
+            'sections': ['income_overview'], 'start': today, 'end': today,
+            'expires_in_hours': 24, 'consent': True}
+    made = client.post('/api/v1/stage4/grants', headers=owner, json=body)
+    assert made.status_code == 200, made.text
+    grant = made.json()
+    with TestClient(create_app()) as restarted:
+        link = f"/api/v1/stage4/review/{grant['token']}"
+        assert restarted.get(link + '/data').status_code == 200
+        asked = restarted.post(link + '/clarifications', json={'question': 'Explain the record.'})
+        assert asked.status_code == 200, asked.text
+        assert restarted.get('/api/v1/stage4/clarifications', headers=owner).json()[0]['status'] == 'PENDING'
+        revoked = restarted.post(f"/api/v1/stage4/grants/{grant['id']}/revoke", headers=owner)
+        assert revoked.status_code == 200, revoked.text
+    assert client.get(f"/api/v1/stage4/review/{grant['token']}/data").status_code == 404
+
+
+def test_reviewer_link_uses_configured_lan_origin(client, log_in):
+    owner = log_in('+919876543286')
+    settings = get_settings()
+    previous = settings.reviewer_base_url
+    settings.reviewer_base_url = 'http://10.6.131.62:8015'
+    try:
+        today = date.today().isoformat()
+        created = client.post('/api/v1/stage4/grants', headers=owner, json={
+            'recipient': 'Synthetic reviewer', 'purpose': 'LAN demonstration',
+            'sections': ['income_overview'], 'start': today, 'end': today,
+            'expires_in_hours': 24, 'consent': True})
+        assert created.status_code == 200, created.text
+        assert created.json()['url'].startswith('http://10.6.131.62:8015/api/v1/stage4/review/')
+        assert 'localhost' not in created.json()['url']
+    finally:
+        settings.reviewer_base_url = previous

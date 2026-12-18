@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     enable_stage2_worker: bool = True
     # Comma-separated web origins. Production has no cross-origin access unless explicitly set.
     cors_origins: str = ""
+    reviewer_base_url: str = ""  # Development LAN origin for a second-device passport QR.
 
     @property
     def browser_origins(self) -> list[str]:

@@ -7,7 +7,7 @@ import pypdfium2
 from app.services import stage2
 
 
-def test_nila_capture_evidence_settlement_expense_and_report(client, db, log_in):
+def test_divya_capture_evidence_settlement_expense_and_passport(client, db, log_in):
     auth = log_in('+919876543291')
     today = datetime.now(UTC).date().isoformat()
     stamp = datetime.now(UTC).isoformat()
@@ -20,7 +20,7 @@ def test_nila_capture_evidence_settlement_expense_and_report(client, db, log_in)
     captured = client.post('/api/v1/stage1/captures/work', headers=auth, json={
         'envelope': envelope(), 'incomeStreamId': stream.json()['id'],
         'workEventId': str(work_id), 'workDate': today, 'completionStatus': 'COMPLETED',
-        'counterparty': {'displayName': 'Nila'},
+        'counterparty': {'displayName': 'Divya'},
         'lineItems': [{'id': str(line_id), 'serviceLabel': 'Tailoring',
                        'quantity': 1, 'agreedAmountPaise': 100000}],
         'payments': [{'id': str(cash_id), 'amountPaise': 40000,
@@ -49,10 +49,17 @@ def test_nila_capture_evidence_settlement_expense_and_report(client, db, log_in)
     initial = client.get(path, headers=auth).json()['overview']
     assert (initial['work_value_paise'], initial['received_paise'],
             initial['pending_paise']) == (100000, 60000, 40000)
+    stage4 = '/api/v1/stage4'
+    older_body = {'recipient': 'Synthetic reviewer', 'purpose': 'Rehearsal',
+                  'sections': ['income_overview'], 'start': today, 'end': today,
+                  'expires_in_hours': 24, 'consent': True}
+    older = client.post(stage4 + '/grants', headers=auth, json=older_body)
+    assert older.status_code == 200, older.text
+    older_snapshot = client.get(stage4 + f"/review/{older.json()['token']}/data").json()['snapshot']
     evidence = client.post('/api/v1/stage1/evidence', headers=auth,
         data={'target_type': 'PAYMENT_CLAIM', 'target_id': str(upi_id),
               'claim_version': '1', 'assertion': 'Synthetic supporting receipt'},
-        files={'file': ('nila.png', b'\x89PNG\r\n\x1a\nsynthetic', 'image/png')})
+        files={'file': ('divya.png', b'\x89PNG\r\n\x1a\nsynthetic', 'image/png')})
     assert evidence.status_code == 200, evidence.text
     assert client.get(path, headers=auth).json()['overview'] == initial
     settlement = client.post(f'/api/v1/stage1/work-events/{work_id}/payments', headers=auth,
@@ -72,6 +79,7 @@ def test_nila_capture_evidence_settlement_expense_and_report(client, db, log_in)
     assert (overview['work_value_paise'], overview['received_paise'],
             overview['pending_paise'], overview['business_expenses_paise'],
             overview['net_business_cash_flow_paise']) == (100000, 100000, 0, 15000, 85000)
+    assert client.get(stage4 + f"/review/{older.json()['token']}/data").json()['snapshot'] == older_snapshot
     asked = client.post('/api/v1/stage3/ask', headers=auth,
                         json={'question': 'What is my recorded surplus after expenses?',
                               'start': today, 'end': today})
@@ -83,4 +91,30 @@ def test_nila_capture_evidence_settlement_expense_and_report(client, db, log_in)
     doc = pypdfium2.PdfDocument(pdf.content)
     text = '\n'.join(page.get_textpage().get_text_range() for page in doc)
     assert '1,000.00' in text and '850.00' in text and '150.00' in text
-    assert 'Nila' not in text
+    assert 'Divya' not in text
+    print('SESSIONS_BEFORE_PREVIEW', db.execute('select count(*) from sessions').fetchone()[0],
+          client.get('/api/v1/account/profile', headers=auth).status_code)
+    preview = client.get(stage4 + f'/passport/preview?start={today}&end={today}&sections=income_overview,expenses,cash_flow',
+                         headers=auth)
+    assert preview.status_code == 200, preview.text
+    assert '850.00' in str(preview.json())
+    assert 'Divya' not in str(preview.json())
+    made = client.post(stage4 + '/grants', headers=auth, json={**older_body,
+        'sections': ['income_overview', 'expenses', 'cash_flow']})
+    assert made.status_code == 200, made.text
+    link = made.json()['token']
+    reviewer = client.get(stage4 + f'/review/{link}/data')
+    assert reviewer.status_code == 200
+    assert [s['key'] for s in reviewer.json()['snapshot']['sections']] == [
+        'income_overview', 'expenses', 'cash_flow']
+    question = client.post(stage4 + f'/review/{link}/clarifications',
+                           json={'question': 'How was the expense recorded?'})
+    assert question.status_code == 200, question.text
+    assert len(client.get(stage4 + '/clarifications', headers=auth).json()) == 1
+    replied = client.post(stage4 + f"/clarifications/{question.json()['id']}/respond",
+                          headers=auth, json={'response': 'From a recorded materials expense.'})
+    assert replied.status_code == 200, replied.text
+    assert client.get(stage4 + f'/review/{link}/clarifications').json()[0]['status'] == 'ANSWERED'
+    assert client.post(stage4 + f"/grants/{made.json()['id']}/revoke", headers=auth).status_code == 200
+    assert client.get(stage4 + f'/review/{link}/data').status_code == 404
+    assert client.get(stage4 + f'/review/{link}/pdf').status_code == 404

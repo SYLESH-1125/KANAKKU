@@ -7,13 +7,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
 from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field
 
-from app.api.deps import Db, Worker
+from app.api.deps import AppSettings, Db, Worker
 from app.api.stage3 import period
 from app.core.errors import Problem
-from app.services import stage3, stage4_consent, stage4_clarification, stage4_opportunities
+from app.services import stage3, stage4_clarification, stage4_consent, stage4_opportunities
 from app.services.stage3_report import DEFAULT_SECTIONS, render_pdf
 
 router = APIRouter(prefix='/stage4', tags=['Stage 4 access'])
@@ -44,13 +44,16 @@ class GrantBody(BaseModel):
 
 
 @router.post('/grants')
-def create_grant(body: GrantBody, request: Request, db: Db, worker: Worker) -> dict:
+def create_grant(body: GrantBody, request: Request, db: Db, worker: Worker, settings: AppSettings) -> dict:
     if not body.consent:
         raise Problem(422, 'CONSENT_REQUIRED', 'Explicit sharing consent is required.')
     result = stage4_consent.create_grant(db, worker, body.recipient, body.purpose,
                                          body.sections, body.start, body.end, body.expires_in_hours)
     # Opaque bearer access is a demo flow; possession does not verify institutional identity.
-    result['url'] = str(request.url_for('reviewer_page', token=result['token']))
+    from urllib.parse import urlsplit
+    generated = str(request.url_for('reviewer_page', token=result['token']))
+    result['url'] = (settings.reviewer_base_url.rstrip('/') + urlsplit(generated).path
+                     if settings.reviewer_base_url else generated)
     result['access_model'] = 'Bearer link. Recipient identity is not independently verified.'
     return result
 
