@@ -1,3 +1,6 @@
+import { File, UploadType } from 'expo-file-system';
+import { Platform } from 'react-native';
+
 import { ApiError, request } from './client';
 import { apiBaseUrl } from './base-url';
 
@@ -168,30 +171,44 @@ export const getIncomeStreams = (token: string) =>
   request<IncomeStream[]>('/stage1/income-streams', { token });
 
 export async function transcribeVoice(token: string, uri: string, signal?: AbortSignal, requestId?: string): Promise<TranscriptResponse> {
-  const form = new FormData();
-  form.append('file', { uri, name: 'kanakku-recording.m4a', type: 'audio/mp4' } as unknown as Blob);
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once: true });
   if (signal?.aborted) controller.abort();
   const timer = setTimeout(() => controller.abort(), 150_000);
-  let response: Response;
   try {
-    response = await fetch(`${apiBaseUrl()}/stage1/voice/transcribe`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, ...(requestId ? { 'X-Voice-Request-ID': requestId } : {}) },
-      body: form,
-      signal: controller.signal,
-    });
-  } catch {
-    throw new Error(signal?.aborted ? 'REQUEST_CANCELLED' : 'VOICE_UPLOAD_FAILED');
+    const url = `${apiBaseUrl()}/stage1/voice/transcribe`;
+    const headers = { Authorization: `Bearer ${token}`, ...(requestId ? { 'X-Voice-Request-ID': requestId } : {}) };
+    if (Platform.OS !== 'web') {
+      const result = await new File(uri).upload(url, {
+        uploadType: UploadType.MULTIPART,
+        fieldName: 'file',
+        mimeType: 'audio/mp4',
+        headers,
+        signal: controller.signal,
+      });
+      let body: (TranscriptResponse & { error?: { code?: string } }) | null = null;
+      try { body = JSON.parse(result.body || 'null'); } catch { /* Preserve the HTTP status. */ }
+      if (result.status < 200 || result.status >= 300) {
+        throw new ApiError(typeof body?.error?.code === 'string' ? body.error.code : 'VOICE_TRANSCRIPTION_FAILED', result.status);
+      }
+      if (!body || typeof body.transcript !== 'string') throw new ApiError('VOICE_TRANSCRIPTION_FAILED', result.status);
+      return body;
+    }
+    const audio = await fetch(uri, { signal: controller.signal }).then((response) => response.blob());
+    const form = new FormData();
+    form.append('file', audio, audio.type.includes('webm') ? 'kanakku-recording.webm' : 'kanakku-recording.m4a');
+    const response = await fetch(url, { method: 'POST', headers, body: form, signal: controller.signal });
+    const body = await response.json().catch(() => null);
+    if (!response.ok) throw new ApiError(typeof body?.error?.code === 'string' ? body.error.code : 'VOICE_TRANSCRIPTION_FAILED', response.status);
+    return body as TranscriptResponse;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(signal?.aborted ? 'REQUEST_CANCELLED' : controller.signal.aborted ? 'NETWORK_TIMEOUT' : 'VOICE_UPLOAD_FAILED');
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', abort);
   }
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(typeof body?.error?.code === 'string' ? body.error.code : 'VOICE_TRANSCRIPTION_FAILED');
-  return body as TranscriptResponse;
 }
 
 export const interpretCaptureText = (

@@ -10,9 +10,10 @@ import {
 import * as Crypto from 'expo-crypto';
 import { File } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Platform, View } from 'react-native';
 
 import { interpretCaptureText, transcribeVoice, type InterpretationCandidate, type InterpretTextResponse } from '@/api/stage1';
+import { ApiError } from '@/api/client';
 import { Button } from '@/components/button';
 import { Field } from '@/components/field';
 import { ThemedText } from '@/components/themed-text';
@@ -40,6 +41,11 @@ const stages = {
 
 function voiceLog(id: string, stage: string, started?: number) {
   if (__DEV__) console.info(`[VOICE][${id}] ${stage}${started === undefined ? '' : ` duration_ms=${Math.round(performance.now() - started)}`}`);
+}
+
+function voiceError(id: string, stage: string, error: unknown) {
+  if (!__DEV__) return;
+  console.info(`[VOICE][${id}] ${stage} code=${error instanceof ApiError ? error.code : error instanceof Error ? error.message : 'UNKNOWN'} status=${error instanceof ApiError ? error.status : 0}`);
 }
 
 export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Props) {
@@ -125,7 +131,7 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       voiceLog(voiceRequestId, 'recording_finalized', totalStarted);
       const recordingUri = recorder.uri;
       if (!recordingUri) throw new Error('RECORDING_FILE_MISSING');
-      if (new File(recordingUri).size === 0) throw new Error('EMPTY_RECORDING');
+      if (Platform.OS !== 'web' && new File(recordingUri).size === 0) throw new Error('EMPTY_RECORDING');
       if (id !== requestId.current) return;
       setCaptured(true);
       setUri(recordingUri);
@@ -147,8 +153,8 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       setCandidate(interpreted.candidate);
       setValidationIssues(interpreted.validationIssues);
       voiceLog(voiceRequestId, 'draft_ready', totalStarted);
-    } catch {
-      if (id === requestId.current) { voiceLog(voiceRequestId, 'processing_failed'); setError(words.error); }
+    } catch (error) {
+      if (id === requestId.current) { voiceError(voiceRequestId, 'processing_failed', error); setError(words.error); }
     } finally {
       stopping.current = false;
       if (id === requestId.current) { setBusy(false); setProcessing(null); activeRequest.current = null; }
@@ -184,8 +190,8 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       setCandidate(interpreted.candidate);
       setValidationIssues(interpreted.validationIssues);
       voiceLog(voiceRequestId, 'draft_ready', totalStarted);
-    } catch {
-      if (id === requestId.current) { voiceLog(voiceRequestId, 'retry_failed'); setError(words.error); }
+    } catch (error) {
+      if (id === requestId.current) { voiceError(voiceRequestId, 'retry_failed', error); setError(words.error); }
     } finally {
       if (id === requestId.current) { setBusy(false); setProcessing(null); activeRequest.current = null; }
     }
@@ -217,8 +223,8 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       setInterpretation(interpreted);
       setCandidate(interpreted.candidate);
       setValidationIssues(interpreted.validationIssues);
-    } catch {
-      if (id === requestId.current) setError(words.error);
+    } catch (error) {
+      if (id === requestId.current) { voiceError('manual', 'interpretation_failed', error); setError(words.error); }
     } finally {
       if (id === requestId.current) { setBusy(false); setProcessing(null); activeRequest.current = null; }
     }
