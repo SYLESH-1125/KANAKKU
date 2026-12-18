@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
 import { askForCode, checkCode, getAccountProfile, markProfileRestored, saveSession, useSession, type CodeSent, type Session } from '@/account/session';
@@ -38,6 +38,17 @@ export function Login() {
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<MessageKey | null>(null);
   const [pendingRestore, setPendingRestore] = useState<Session | null>(null);
+  const [resendAfter, setResendAfter] = useState(0);
+  const [resendSeconds, setResendSeconds] = useState(0);
+  const sendingCode = useRef(false);
+
+  useEffect(() => {
+    if (!resendAfter) return;
+    const update = () => setResendSeconds(Math.max(0, Math.ceil((resendAfter - Date.now()) / 1000)));
+    update();
+    const timer = setInterval(update, 1000);
+    return () => clearInterval(timer);
+  }, [resendAfter]);
 
   const phone = parsePhone(number);
   const allAgreed = agreed.length === agreements.length;
@@ -55,11 +66,17 @@ export function Login() {
 
   function send() {
     setTried(true);
-    if (!phone || !allAgreed) return;
+    if (!phone || !allAgreed || sendingCode.current || (step.at === 'code' && resendSeconds > 0)) return;
+    sendingCode.current = true;
     run(async () => {
-      const sent = await askForCode(phone);
-      setCode('');
-      setStep({ at: 'code', phone, sent });
+      try {
+        const sent = await askForCode(phone);
+        setResendAfter(Date.now() + 30_000);
+        setCode('');
+        setStep({ at: 'code', phone, sent });
+      } finally {
+        sendingCode.current = false;
+      }
     });
   }
 
@@ -148,7 +165,7 @@ export function Login() {
             disabled={code.length !== 6}
             onPress={() => verify(sent.challengeId)}
           />
-          <Button variant="quiet" title={t('newCode')} disabled={working} onPress={send} />
+          <Button variant="quiet" title={resendSeconds ? `${t('newCode')} (${resendSeconds}s)` : t('newCode')} disabled={working || resendSeconds > 0} onPress={send} />
           <Button
             variant="quiet"
             title={t('changeNumber')}
