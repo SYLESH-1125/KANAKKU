@@ -268,15 +268,88 @@ def test_link_request_is_rate_limited_without_erasing_first_challenge(client, lo
     assert db.execute("select count(*) from whatsapp_link_codes").fetchone()[0] == 1
 
 
-def test_synthetic_shared_account_cannot_link_a_real_alternate_sender(client, log_in, db):
+def test_synthetic_link_requires_development_mode_and_explicit_shared_consent(client, log_in, db, monkeypatch):
+    from app.core.config import get_settings
+
     headers = log_in(WORKER)
+    settings = get_settings()
+    _ = settings.secret_key
+    monkeypatch.setattr(settings, "database_url", "postgresql://production.invalid/kanakku")
     db.execute("update workers set demo_synthetic=true where phone=%s", (WORKER,))
-    assert client.get("/api/v1/whatsapp/link", headers=headers).json()["demoSynthetic"] is True
+    initial = client.get("/api/v1/whatsapp/link", headers=headers).json()
+    assert initial["demoSynthetic"] is True
+    assert initial["demoLinkAllowed"] is False
+    response = client.post("/api/v1/whatsapp/link", json={
+        "language": "en", "intendedNumber": "+919811111111", "allowSharedDemo": True,
+    }, headers=headers)
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "DEMO_LINK_RESTRICTED"
+    monkeypatch.setattr(settings, "database_url", "")
+    assert client.get("/api/v1/whatsapp/link", headers=headers).json()["demoLinkAllowed"] is True
     response = client.post("/api/v1/whatsapp/link", json={
         "language": "en", "intendedNumber": "+919811111111",
     }, headers=headers)
     assert response.status_code == 403
-    assert response.json()["error"]["code"] == "DEMO_LINK_RESTRICTED"
+
+
+def test_each_shared_demo_worker_can_link_same_owned_number_sequentially(client, log_in, db, meta, monkeypatch):
+    from app.core.config import get_settings
+
+    assert get_settings().is_development
+    selected = "+919811111111"
+    for phone in ("+919000000001", "+919000000002", "+919000000003"):
+        headers = log_in(phone)
+        db.execute("update workers set demo_synthetic=true where phone=%s", (phone,))
+        challenge = client.post("/api/v1/whatsapp/link", json={
+            "language": "en", "intendedNumber": selected, "allowSharedDemo": True,
+        }, headers=headers)
+        assert challenge.status_code == 200
+        code = challenge.json()["code"]
+        # The same code sent by the wrong sender proves nothing.
+        text(client, f"LINK {code}")
+        assert client.get("/api/v1/whatsapp/link", headers=headers).json()["linked"] is False
+        deliver(client, {"from": selected[1:], "type": "text", "text": {"body": f"LINK {code}"}})
+        assert client.get("/api/v1/whatsapp/link", headers=headers).json()["linked"] is True
+        assert db.execute("select count(*) from whatsapp_links where wa_id=%s", (selected[1:],)).fetchone()[0] == 1
+        assert client.delete("/api/v1/whatsapp/link", headers=headers).status_code == 204
+
+
+def test_shared_demo_alternate_sender_confirms_into_only_its_worker_history(client, log_in, db, meta):
+    from app.core.config import get_settings
+
+    assert get_settings().is_development
+    meena = log_in("+919000000001")
+    arun = log_in("+919000000002")
+    stream = client.post("/api/v1/stage1/income-streams", json={
+        "occupation_code": "TAILOR", "label": "Tailoring",
+    }, headers=meena)
+    assert stream.status_code == 201
+    db.execute("update workers set demo_synthetic=true where phone in (%s,%s)",
+               ("+919000000001", "+919000000002"))
+    sender = "919811111111"
+    code = client.post("/api/v1/whatsapp/link", json={
+        "language": "en", "intendedNumber": "+" + sender, "allowSharedDemo": True,
+    }, headers=meena).json()["code"]
+
+    def send(body):
+        return deliver(client, {"from": sender, "type": "text", "text": {"body": body}})
+
+    send(f"LINK {code}")
+    send("500 blouse stitching from Lakshmi cash")
+    assert client.get("/api/v1/stage1/history", headers=meena).json() == []
+    choice = meta.choices()["Earned from work"]
+    deliver(client, {"from": sender, "type": "interactive", "interactive": {
+        "type": "button_reply", "button_reply": {"id": choice},
+    }})
+    choice = meta.choices()["Save"]
+    deliver(client, {"from": sender, "type": "interactive", "interactive": {
+        "type": "button_reply", "button_reply": {"id": choice},
+    }})
+    history = client.get("/api/v1/stage1/history", headers=meena).json()
+    assert len(history) == 1
+    assert history[0]["source"] == "WHATSAPP"
+    assert history[0]["received_paise"] == 50_000
+    assert client.get("/api/v1/stage1/history", headers=arun).json() == []
 
 
 def test_too_many_wrong_codes_end_the_code(client, log_in, meta):

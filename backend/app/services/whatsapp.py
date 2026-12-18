@@ -119,18 +119,21 @@ def link_status(connection: Connection, worker: UUID) -> tuple[str | None, str |
 def new_link_code(
     connection: Connection, key: bytes, worker: UUID, language: str,
     intended_number: str | None = None, replace_existing: bool = False,
+    demo_enabled: bool = False, allow_shared_demo: bool = False,
 ) -> tuple[str, str]:
     with connection.transaction():
         intended = (intended_number or connection.execute(
             "select phone from workers where id=%s", (worker,)
         ).fetchone()[0]).removeprefix("+")
         connection.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (intended,))
-        return _new_link_code_tx(connection, key, worker, language, intended_number, replace_existing)
+        return _new_link_code_tx(connection, key, worker, language, intended_number,
+                                 replace_existing, demo_enabled, allow_shared_demo)
 
 
 def _new_link_code_tx(
     connection: Connection, key: bytes, worker: UUID, language: str,
     intended_number: str | None, replace_existing: bool,
+    demo_enabled: bool, allow_shared_demo: bool,
 ) -> tuple[str, str]:
     account = connection.execute(
         "select phone,demo_synthetic from workers where id=%s", (worker,)
@@ -139,9 +142,9 @@ def _new_link_code_tx(
         raise Problem(401, "SIGN_IN", "Sign in again.")
     phone, demo_synthetic = account
     intended = (intended_number or phone).removeprefix("+")
-    if demo_synthetic and intended != phone.removeprefix("+"):
+    if demo_synthetic and (not demo_enabled or not allow_shared_demo):
         raise Problem(403, "DEMO_LINK_RESTRICTED",
-                      "Use a private worker account for a real WhatsApp number.")
+                      "Demo linking needs development mode and shared-workspace confirmation.")
     current = connection.execute(
         "select wa_id from whatsapp_links where worker_id=%s", (worker,)
     ).fetchone()
