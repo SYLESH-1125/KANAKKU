@@ -17,11 +17,13 @@ type Call = { path: string; method: string; body: unknown };
 let calls: Call[] = [];
 let linked = false;
 let demoSynthetic = false;
+let demoLinkAllowed = false;
 
 beforeEach(() => {
   calls = [];
   linked = false;
   demoSynthetic = false;
+  demoLinkAllowed = false;
   process.env.EXPO_PUBLIC_API_URL = 'http://server.test';
   useSession.setState({ session: { token: 't', workerId: 'w', phone: '+919876543210' } });
   Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
@@ -33,7 +35,7 @@ beforeEach(() => {
     const body =
       method === 'POST'
         ? { code: '482913', expiresInSeconds: 600, number: '919000000000', intendedNumberMasked: '+91••••••3210' }
-        : { available: true, linked, demoSynthetic, number: '919000000000',
+        : { available: true, linked, demoSynthetic, demoLinkAllowed, number: '919000000000',
             linkedNumberMasked: linked ? '+91••••••3210' : null, pendingNumberMasked: null, expiresAt: null };
     return { ok: true, status: method === 'DELETE' ? 204 : 200, json: async () => body };
   }) as unknown as typeof fetch;
@@ -51,7 +53,7 @@ test('a code is bound to the registered sender and opens a prefilled WhatsApp me
 
   expect(await screen.findByText('482913')).toBeOnTheScreen();
   expect(calls.find(({ method }) => method === 'POST')?.body).toEqual({
-    language: 'ta', intendedNumber: null, replaceExisting: false,
+    language: 'ta', intendedNumber: null, replaceExisting: false, allowSharedDemo: false,
   });
 
   await user.press(screen.getByRole('button', { name: 'Open WhatsApp with message' }));
@@ -69,19 +71,35 @@ test('an alternate number is sent to the backend and shown only masked', async (
   await user.type(screen.getByLabelText('WhatsApp mobile number'), '9811111111');
   await user.press(screen.getByRole('button', { name: 'Get linking code' }));
   expect(calls.find(({ method }) => method === 'POST')?.body).toEqual({
-    language: 'ta', intendedNumber: '+919811111111', replaceExisting: false,
+    language: 'ta', intendedNumber: '+919811111111', replaceExisting: false, allowSharedDemo: false,
   });
   expect(await screen.findByText(/Waiting for your WhatsApp message/)).toBeOnTheScreen();
 });
 
-test('shared demo explains private account requirement before any linking request', async () => {
+test('shared demo requires development mode before any linking request', async () => {
   demoSynthetic = true;
   await open();
-  expect(await screen.findByText('Private account needed')).toBeOnTheScreen();
-  expect(screen.getByText(/A real WhatsApp number cannot be connected/)).toBeOnTheScreen();
+  expect(await screen.findByText('Demo linking unavailable')).toBeOnTheScreen();
   expect(screen.queryByRole('button', { name: 'Get linking code' })).not.toBeOnTheScreen();
   expect(screen.getByRole('button', { name: 'Use a private account' })).toBeOnTheScreen();
   expect(calls.some(({ method }) => method === 'POST')).toBe(false);
+});
+
+test('development demo links an alternate number only after a shared-workspace acknowledgment', async () => {
+  demoSynthetic = true;
+  demoLinkAllowed = true;
+  const user = userEvent.setup();
+  await open();
+  expect(await screen.findByText(/Messages and financial records you confirm here/)).toBeOnTheScreen();
+  const getCode = screen.getByRole('button', { name: 'Get linking code' });
+  expect(getCode).toBeDisabled();
+  await user.press(screen.getByRole('button', { name: 'I understand this demo is shared' }));
+  await user.press(screen.getByRole('radio', { name: 'Another number I control' }));
+  await user.type(screen.getByLabelText('WhatsApp mobile number'), '9811111111');
+  await user.press(getCode);
+  expect(calls.find(({ method }) => method === 'POST')?.body).toEqual({
+    language: 'ta', intendedNumber: '+919811111111', replaceExisting: false, allowSharedDemo: true,
+  });
 });
 
 test('linking status refreshes automatically while the code is waiting', async () => {

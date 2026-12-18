@@ -24,6 +24,7 @@ class LinkRequest(Model):
     language: Literal["en", "ta", "hi"]
     intended_number: Phone | None = None
     replace_existing: bool = False
+    allow_shared_demo: bool = False
 
 
 class LinkCode(Model):
@@ -39,6 +40,7 @@ class LinkState(Model):
     linked: bool
     number: str
     demo_synthetic: bool = False
+    demo_link_allowed: bool = False
     linked_number_masked: str | None = None
     pending_number_masked: str | None = None
     expires_at: datetime | None = None
@@ -55,6 +57,7 @@ def link_state(connection: Db, worker: Worker, settings: AppSettings) -> LinkSta
         linked=linked is not None,
         number=settings.whatsapp_number,
         demo_synthetic=bool(demo_synthetic),
+        demo_link_allowed=bool(demo_synthetic and settings.is_development),
         linked_number_masked=whatsapp.mask_number(linked) if linked else None,
         pending_number_masked=whatsapp.mask_number(pending) if pending else None,
         expires_at=expires_at,
@@ -70,6 +73,7 @@ def new_link_code(
     code, intended = whatsapp.new_link_code(
         connection, settings.secret_key, worker, request.language,
         request.intended_number, request.replace_existing,
+        settings.is_development, request.allow_shared_demo,
     )
     return LinkCode(
         code=code,

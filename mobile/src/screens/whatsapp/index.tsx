@@ -37,6 +37,7 @@ function WorkerWhatsAppScreen() {
   const [choice, setChoice] = useState<'registered' | 'another'>('registered');
   const [another, setAnother] = useState('');
   const [replacing, setReplacing] = useState(false);
+  const [sharedAcknowledged, setSharedAcknowledged] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const token = session?.token;
@@ -55,12 +56,13 @@ function WorkerWhatsAppScreen() {
     setChoice('registered');
     setAnother('');
     setReplacing(false);
+    setSharedAcknowledged(false);
     setProblem(null);
   }, [token]);
 
   const describeError = (error: unknown) => {
     if (!(error instanceof ApiError)) return 'Could not reach the backend. Try again.';
-    if (error.code === 'DEMO_LINK_RESTRICTED') return 'Real WhatsApp numbers need a private worker account. Demo accounts are shared.';
+    if (error.code === 'DEMO_LINK_RESTRICTED') return 'Shared demo linking is available only in development after you confirm the shared-workspace notice.';
     if (error.code === 'LINK_TOO_SOON') return 'Wait a moment before requesting another code.';
     if (error.code === 'REPLACE_CONFIRMATION_REQUIRED') return 'Confirm that you want to replace the current connection.';
     if (error.code === 'NUMBER_UNAVAILABLE') return 'This number cannot be connected. Check the number or use another.';
@@ -115,7 +117,8 @@ function WorkerWhatsAppScreen() {
     setWorking(true);
     setProblem(null);
     try {
-      const next = await newLinkCode(token, language, choice === 'another' ? chosenNumber : undefined, replacing);
+      const next = await newLinkCode(token, language, choice === 'another' ? chosenNumber : undefined,
+        replacing, Boolean(state?.demoSynthetic && sharedAcknowledged));
       if (useSession.getState().session?.token !== token) return;
       setCode(next);
       setExpiresAt(Date.now() + next.expiresInSeconds * 1000);
@@ -171,14 +174,19 @@ function WorkerWhatsAppScreen() {
       <Button variant="secondary" title="Refresh connection" onPress={() => void refresh()} />
       <Button variant="quiet" title="Change number or cancel" onPress={() => void cancel()} />
     </Card> : null}
-    {state.available && state.demoSynthetic && !state.linked ? <Card>
-      <ThemedText variant="heading">Private account needed</ThemedText>
-      <ThemedText>This demo workspace is shared. A real WhatsApp number cannot be connected to it, even if you control that number.</ThemedText>
-      <ThemedText>To connect your own WhatsApp, sign out from Profile and create a private worker account. You can then select a WhatsApp number different from your login number.</ThemedText>
+    {state.available && state.demoSynthetic && !state.demoLinkAllowed && !state.linked ? <Card>
+      <ThemedText variant="heading">Demo linking unavailable</ThemedText>
+      <ThemedText>This server has not enabled shared demo linking. Use a private worker account to connect WhatsApp.</ThemedText>
       <Button variant="secondary" title="Use a private account" onPress={() => router.push({ pathname: '/account', params: { ask: 'logOut' } })} />
     </Card> : null}
-    {state.available && !state.demoSynthetic && !code && (!state.linked || replacing) ? <Card>
+    {state.available && (!state.demoSynthetic || state.demoLinkAllowed) && !code && (!state.linked || replacing) ? <Card>
       <ThemedText variant="heading">{replacing ? 'Replace WhatsApp connection' : 'Choose your WhatsApp number'}</ThemedText>
+      {state.demoSynthetic ? <View style={{ gap: spacing.xs }}>
+        <ThemedText>This demo worker is shared. Messages and financial records you confirm here can be seen by anyone who opens this demo account. Use only test information.</ThemedText>
+        <ThemedText variant="small">One WhatsApp number can be linked to only one worker at a time. Unlink it before switching to another demo worker.</ThemedText>
+        {!sharedAcknowledged ? <Button variant="secondary" title="I understand this demo is shared" onPress={() => setSharedAcknowledged(true)} /> :
+          <ThemedText variant="small">Shared demo linking enabled for this session.</ThemedText>}
+      </View> : null}
       <Choices label="Which number can send the linking message?" value={choice}
         options={[{ value: 'registered', label: 'My registered number' }, { value: 'another', label: 'Another number I control' }]}
         onChange={setChoice} />
@@ -190,7 +198,7 @@ function WorkerWhatsAppScreen() {
       </View> : null}
       {chosenNumber ? <ThemedText variant="small">Linking sender: {safeNumber(chosenNumber)}. Your login number stays unchanged.</ThemedText> : null}
       <Button title={replacing ? 'Confirm replacement and get code' : 'Get linking code'} loading={working}
-        disabled={!chosenNumber} onPress={() => void start()} />
+        disabled={!chosenNumber || (state.demoSynthetic && !sharedAcknowledged)} onPress={() => void start()} />
       {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
       {replacing ? <Button variant="quiet" title="Keep current connection" onPress={() => setReplacing(false)} /> : null}
     </Card> : null}
