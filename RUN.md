@@ -76,11 +76,11 @@ npm run typecheck
 npm test -- --runInBand
 ```
 
-For complete local regression verification, run from `backend` with the supplied Python and both existing package directories on `PYTHONPATH`:
+For complete local regression verification, run from `backend` with the supplied Python and the venv and voice package directories on `PYTHONPATH`:
 
 ```powershell
 $root = (Resolve-Path ..).Path
-$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path .tools\site-packages).Path
+$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path ..\.tools\voice-site).Path
 $env:HF_HOME = Join-Path $root '.tools\huggingface'
 & "$root\.tools\python313\python.exe" -m ruff check app tests scripts
 & "$root\.tools\python313\python.exe" -m pytest -q
@@ -95,7 +95,7 @@ For the isolated synthetic demo database, enable `KANAKKU_DEMO_MODE=true` in a t
 From `backend`, the extracted Python can use the already installed project venv packages without changing global Python:
 
 ```powershell
-$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path .tools\site-packages).Path
+$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path ..\.tools\voice-site).Path
 ..\.tools\python313\python.exe -m pytest tests\unit -q
 ..\.tools\python313\python.exe -m ruff check app tests
 ```
@@ -103,7 +103,7 @@ $env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-P
 The development server applies additive database migrations on startup. To run the migration command directly against the configured development database:
 
 ```powershell
-$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path .tools\site-packages).Path
+$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path ..\.tools\voice-site).Path
 ..\.tools\python313\python.exe -m app.db.migrate
 ```
 
@@ -136,7 +136,7 @@ Gemma E4B is the configured primary; Qwen 3.5 4B is the fallback on provider fai
 Offline Whisper cached-model lookup, from `backend`:
 
 ```powershell
-$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path .tools\site-packages).Path
+$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path ..\.tools\voice-site).Path
 $env:HF_HOME = (Resolve-Path ..\.tools\huggingface).Path
 ..\.tools\python313\python.exe -c "from faster_whisper.utils import download_model; print(download_model('small', local_files_only=True, cache_dir='../.tools/huggingface/hub'))"
 ```
