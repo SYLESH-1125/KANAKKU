@@ -78,6 +78,17 @@ def test_two_year_fixture_through_postgres_and_stage3_api(client, log_in):
     assert question.status_code == 200, question.text
     assert question.json()['supporting_work_ids']
     assert '₹8,721.00' in question.json()['answer']
+    for prompt, expected in [
+        ('How much did I receive this month?', 'Recorded receipts'),
+        ('Which occupation earned more?', 'Recorded receipts by occupation'),
+        ('What were my business expenses?', 'Business expenses'),
+        ('Which historical months were weaker?', 'Lowest recorded receipt month'),
+        ('எனக்கு எவ்வளவு பாக்கி?', '₹8,721.00'),
+    ]:
+        reply = client.post('/api/v1/stage3/ask', headers=auth,
+                            json={'question': prompt, 'start': '2025-01-01', 'end': '2026-12-31'})
+        assert reply.status_code == 200, reply.text
+        assert expected in reply.json()['answer'], (prompt, reply.json())
     print('STAGE3_PERSISTED_DEMO=' + json.dumps({
         'overview': data['overview'], 'payment_methods': data['payment_methods'],
         'seasonality': data['seasonality'], 'occupation_count': len(data['occupations']),

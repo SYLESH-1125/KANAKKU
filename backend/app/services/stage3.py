@@ -306,7 +306,7 @@ def answer(question: str, data: dict) -> dict:
     elif any(s in q for s in ('missing', 'குறை')):
         response = ' '.join(data['missing_information']) or 'No specific missing records were detected; unrecorded activity cannot be assessed.'
         ids = []
-    elif any(s in q for s in ('weak', 'month', 'season', 'மாதம்')) and 'earn' not in q:
+    elif any(s in q for s in ('weak', 'lowest', 'season', 'குறைந்த மாதம்')):
         months = data['months']
         low = min(months, key=lambda m: m['received_paise']) if months else None
         response = f"Lowest recorded receipt month: {low['month']} ({money(low['received_paise'])}). Missing months are not zero income." if low else 'No dated monthly receipts are recorded.'

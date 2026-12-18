@@ -14,7 +14,10 @@ $env:KANAKKU_DATABASE_URL = ''
 $env:KANAKKU_LOCAL_DATABASE_DIR = Join-Path $backend 'var\integration-demo-postgres'
 $env:KANAKKU_FILES_DIR = Join-Path $backend 'var\integration-demo-files'
 $env:KANAKKU_DEMO_MODE = 'true'
-$env:KANAKKU_ENABLE_LOCAL_ASR = 'false'
+$env:KANAKKU_ENABLE_LOCAL_ASR = 'true'
+$env:KANAKKU_ASR_CACHE_DIR = Join-Path $primary '.tools\huggingface\hub'
+$env:HF_HOME = Join-Path $primary '.tools\huggingface'
+$env:KANAKKU_ENABLE_STAGE2_WORKER = 'false'
 $env:KANAKKU_CORS_ORIGINS = "http://$lan`:8095,http://localhost:8095,http://127.0.0.1:8095"
 $env:EXPO_PUBLIC_API_URL = "http://$lan`:8015"
 $env:EXPO_PUBLIC_API_PORT = '8015'
@@ -29,12 +32,15 @@ Set-Location -LiteralPath $backend
 if ($LASTEXITCODE -ne 0) { throw 'Database migration failed.' }
 & $py -m scripts.seed_integration_demo
 if ($LASTEXITCODE -ne 0) { throw 'Integration demo seed failed.' }
+& $py -m scripts.verify_integration_demo
+if ($LASTEXITCODE -ne 0) { throw 'Integration demo verification failed.' }
 if (Get-NetTCPConnection -LocalPort 8015 -State Listen -ErrorAction SilentlyContinue) {
     throw 'Port 8015 is occupied. Stop only the process you own before retrying.'
 }
 if (Get-NetTCPConnection -LocalPort 8095 -State Listen -ErrorAction SilentlyContinue) {
     throw 'Port 8095 is occupied. Stop only the process you own before retrying.'
 }
+$env:KANAKKU_ENABLE_STAGE2_WORKER = 'true'
 $backendProcess = Start-Process -FilePath $py -ArgumentList @('-m','uvicorn','app.main:app','--host','0.0.0.0','--port','8015') -WorkingDirectory $backend -WindowStyle Hidden -PassThru
 Write-Host "Backend PID $($backendProcess.Id): http://$lan`:8015"
 Write-Host "Phone and computer must share Wi-Fi. Expo will start at exp://$lan`:8095"
