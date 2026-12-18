@@ -26,21 +26,21 @@ export function MainTabs() {
         <NativeTabs.Trigger.Icon sf="house.fill" md="home" />
         <NativeTabs.Trigger.Label>{t('tabHome')}</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="activity">
+      <NativeTabs.Trigger name="history">
         <NativeTabs.Trigger.Icon sf="list.bullet" md="format_list_bulleted" />
-        <NativeTabs.Trigger.Label>{t('tabActivity')}</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="add">
-        <NativeTabs.Trigger.Icon sf="plus.circle.fill" md="add_circle" />
-        <NativeTabs.Trigger.Label>{t('tabAdd')}</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Label>History</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="insights">
         <NativeTabs.Trigger.Icon sf="chart.bar.fill" md="bar_chart" />
         <NativeTabs.Trigger.Label>{t('tabInsights')}</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="profile">
-        <NativeTabs.Trigger.Icon sf="person.fill" md="person" />
-        <NativeTabs.Trigger.Label>{t('tabProfile')}</NativeTabs.Trigger.Label>
+      <NativeTabs.Trigger name="explore">
+        <NativeTabs.Trigger.Icon sf="safari.fill" md="explore" />
+        <NativeTabs.Trigger.Label>Explore</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      <NativeTabs.Trigger name="inbox">
+        <NativeTabs.Trigger.Icon sf="tray.fill" md="inbox" />
+        <NativeTabs.Trigger.Label>Inbox</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
     </NativeTabs>
   );

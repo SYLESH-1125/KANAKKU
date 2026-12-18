@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { router } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
 import { View } from 'react-native';
 
 import { getStage2Inbox, respondToInboxAction, type InboxAction, type InboxChoice } from '@/api/stage2';
@@ -35,7 +35,9 @@ export function Stage2Inbox() {
     }
   }, [token]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    setActions(null);
+    setProblem('');
     if (!token) return;
     let active = true;
     void getStage2Inbox(token).then((rows) => {
@@ -47,7 +49,7 @@ export function Stage2Inbox() {
       }
     });
     return () => { active = false; };
-  }, [token]);
+  }, [token]));
 
   const respond = async (action: InboxAction, choice: InboxChoice) => {
     if (!token) return;
@@ -81,7 +83,7 @@ export function Stage2Inbox() {
             <ThemedText variant="small">
               {action.related_type.replaceAll('_', ' ')} · version {action.related_version} · {action.source_stage}
             </ThemedText>
-            {action.work_event_id ? <Button variant="secondary" title="Inspect affected transaction" onPress={() => router.push({ pathname: '/stage2-graph', params: { workId: action.work_event_id! } })} /> : null}
+            {action.work_event_id ? <Button variant="secondary" title="Inspect affected transaction" onPress={() => router.push({ pathname: '/work/[id]', params: { id: action.work_event_id! } })} /> : null}
             {action.work_event_id && (action.related_type === 'PAYMENT_CLAIM' || action.related_type === 'WORK_EVENT') ?
               <Button variant="quiet" title="Attach supporting receipt" onPress={() => router.push({ pathname: '/stage2-evidence', params: {
                 workId: action.work_event_id!, claimId: action.related_type === 'PAYMENT_CLAIM' ? action.related_id : '',

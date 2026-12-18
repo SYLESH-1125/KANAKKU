@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
@@ -24,13 +24,14 @@ const agreements = ['agreeNotice', 'agreeAdult'] as const;
 
 /** One way in for new and returning workers: a mobile number and a code. */
 export function Login() {
+  const { demo } = useLocalSearchParams<{ demo?: string }>();
   const colors = useColors();
   const styles = useStyles();
   const { t } = useI18n();
   const db = useSQLiteContext();
   const router = useRouter();
   const [step, setStep] = useState<Step>({ at: 'number' });
-  const [number, setNumber] = useState('');
+  const [number, setNumber] = useState(__DEV__ ? ({ meena: '9000000001', arun: '9000000002', ramesh: '9000000003' } as Record<string, string>)[demo ?? ''] ?? '' : '');
   const [agreed, setAgreed] = useState<(typeof agreements)[number][]>([]);
   const [code, setCode] = useState('');
   const [tried, setTried] = useState(false);

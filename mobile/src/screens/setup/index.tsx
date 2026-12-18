@@ -124,6 +124,7 @@ export function Setup() {
             onPress={next}
             style={styles.start}
           />
+          {__DEV__ ? <Button variant="secondary" title="Explore demo" onPress={() => router.push('/welcome/demo')} /> : null}
           <View aria-hidden style={styles.dots}>
             {welcomePages.map((page) => (
               <View key={page} style={[styles.dot, page === step && styles.dotNow]} />

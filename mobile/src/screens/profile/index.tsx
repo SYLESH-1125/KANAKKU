@@ -1,7 +1,10 @@
 import { useRouter } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
+import { useState } from 'react';
 import { View } from 'react-native';
 
 import { useSession } from '@/account/session';
+import { logOut } from '@/account/leave';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Character } from '@/components/character';
@@ -18,6 +21,8 @@ import { startTour } from '@/screens/tour/state';
 import { makeStyles, radius, spacing, useLook } from '@/theme';
 
 export function ProfileHome() {
+  const db = useSQLiteContext();
+  const [switchError, setSwitchError] = useState(false);
   const styles = useStyles();
   const { t, language } = useI18n();
   const router = useRouter();
@@ -144,6 +149,16 @@ export function ProfileHome() {
           onPress={() => router.push({ pathname: '/account', params: { ask: 'logOut' } })}
         />
       ) : null}
+      {__DEV__ && session && ['+919000000001', '+919000000002', '+919000000003'].includes(session.phone) ? <>
+        <ThemedText variant="small">Demo workspace · synthetic records</ThemedText>
+        {switchError ? <ThemedText accessibilityRole="alert">Could not safely switch while records are waiting to sync.</ThemedText> : null}
+        <Button variant="secondary" title="Switch demo worker" onPress={() => {
+          void logOut(db).then((safe) => {
+            if (safe) router.replace('/welcome/demo');
+            else setSwitchError(true);
+          }).catch(() => setSwitchError(true));
+        }} />
+      </> : null}
       {__DEV__ ? <DemoButton /> : null}
     </Screen>
   );

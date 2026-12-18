@@ -125,6 +125,7 @@ function Screens() {
         redirectTo={{ name: 'welcome/[step]', params: { step: 'hello' } }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="stage1" options={{ title: t('stage1Title') }} />
+        <Stack.Screen name="work/[id]" options={{ title: 'Work details' }} />
         <Stack.Screen name="stage1-import" options={{ title: 'Import history' }} />
         <Stack.Screen name="stage2" options={{ title: 'Income Inbox' }} />
         <Stack.Screen name="stage2-graph" options={{ title: 'TrustGraph' }} />

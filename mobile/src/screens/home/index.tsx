@@ -19,6 +19,7 @@ import { findWeakest, homeFacts, incomeByMonth } from '@/db/insights';
 import { monthSummary } from '@/db/records';
 import { useLoaded } from '@/hooks/use-loaded';
 import { useI18n } from '@/i18n';
+import { useSession } from '@/account/session';
 import { loadFacts } from '@/money-facts/load';
 import { profileProgress, useProfile } from '@/profile/profile';
 import { alertsIn } from '@/screens/checks/alerts';
@@ -31,6 +32,7 @@ import { monthOf, toDay } from '@/utils/dates';
 import { BackupLine } from './backup-line';
 import { Month } from './month';
 import { NextStep } from './next-step';
+import { FinancialHome } from './financial-home';
 
 async function load(db: SQLiteDatabase) {
   const month = monthOf(toDay(new Date()));
@@ -49,6 +51,11 @@ async function load(db: SQLiteDatabase) {
 }
 
 export function Home() {
+  const signedIn = Boolean(useSession((state) => state.session));
+  return signedIn ? <FinancialHome /> : <LocalHome />;
+}
+
+function LocalHome() {
   const styles = useStyles();
   const { t } = useI18n();
   const router = useRouter();

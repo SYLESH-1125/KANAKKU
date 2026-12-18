@@ -514,9 +514,10 @@ export function Stage1Capture() {
           <ThemedText variant="bodyStrong">{t('stage1Saved')}</ThemedText>
           <ThemedText>{`${t('stage1Received')}: ₹${(result.reportedReceivedPaise / 100).toFixed(2)}`}</ThemedText>
           {result.outstandingPaise !== null ? <ThemedText>{`${t('stage1Outstanding')}: ₹${(result.outstandingPaise / 100).toFixed(2)}`}</ThemedText> : null}
-          <ThemedText>{`${t('stage1NotVerified')} (${result.handoffStatus})`}</ThemedText>
-          <ThemedText variant="small">Event: {result.outboxEventId}</ThemedText>
+          <ThemedText>{t('stage1NotVerified')}</ThemedText>
+          <ThemedText variant="small">Work saved. Supporting records are being checked separately.</ThemedText>
           <Button variant="secondary" title="View TrustGraph" onPress={() => router.push({ pathname: '/stage2-graph', params: { workId: result.workEventId } })} />
+          <Button title="View saved transaction" onPress={() => router.push({ pathname: '/work/[id]', params: { id: result.workEventId } })} />
           <Button variant="quiet" title="Open Income Inbox" onPress={() => router.push('/stage2')} />
           {evidenceResult ? (
             <ThemedText>{`${t('stage1EvidenceAttached')} · ${evidenceResult.outboxEventId}`}</ThemedText>

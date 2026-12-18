@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
 import { View } from 'react-native';
 
 import { getReconciledFinancialProfile, type ReconciledFinancialProfile } from '@/api/stage2';
@@ -12,7 +13,9 @@ export function ReconciledSummary() {
   const [profile, setProfile] = useState<ReconciledFinancialProfile | null>(null);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    setProfile(null);
+    setFailed(false);
     if (!token) return;
     let active = true;
     void getReconciledFinancialProfile(token).then((result) => {
@@ -21,12 +24,12 @@ export function ReconciledSummary() {
       if (active) setFailed(true);
     });
     return () => { active = false; };
-  }, [token]);
+  }, [token]));
 
   return (
     <Card tone="lime">
       <View style={{ gap: 8 }}>
-        <ThemedText variant="bodyStrong" role="heading">Stage 2 reconciled snapshot</ThemedText>
+        <ThemedText variant="bodyStrong" role="heading">How your income is supported</ThemedText>
         <ThemedText variant="small">Worker-only summary from saved work assessments. Reported claims are not certified income.</ThemedText>
         {!token ? <ThemedText>Sign in to load your reconciled summary.</ThemedText> : null}
         {token && !profile && !failed ? <ThemedText>Loading saved assessments…</ThemedText> : null}
