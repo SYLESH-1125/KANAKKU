@@ -38,6 +38,7 @@ class LinkState(Model):
     available: bool
     linked: bool
     number: str
+    demo_synthetic: bool = False
     linked_number_masked: str | None = None
     pending_number_masked: str | None = None
     expires_at: datetime | None = None
@@ -46,10 +47,14 @@ class LinkState(Model):
 @router.get("/link")
 def link_state(connection: Db, worker: Worker, settings: AppSettings) -> LinkState:
     linked, pending, expires_at = whatsapp.link_status(connection, worker)
+    demo_synthetic = connection.execute(
+        "select demo_synthetic from workers where id=%s", (worker,)
+    ).fetchone()[0]
     return LinkState(
         available=settings.whatsapp_ready,
         linked=linked is not None,
         number=settings.whatsapp_number,
+        demo_synthetic=bool(demo_synthetic),
         linked_number_masked=whatsapp.mask_number(linked) if linked else None,
         pending_number_masked=whatsapp.mask_number(pending) if pending else None,
         expires_at=expires_at,

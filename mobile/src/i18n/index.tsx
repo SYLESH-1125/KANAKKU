@@ -1,6 +1,7 @@
 import { getLocales } from 'expo-localization';
-import { createContext, use, useCallback, useState, type ReactNode } from 'react';
+import { createContext, use, useCallback, useEffect, useState, type ReactNode } from 'react';
 
+import { useSession } from '@/account/session';
 import { fromDay, type Day, type Month } from '@/utils/dates';
 import { getSetting, saveSetting } from '@/utils/settings';
 
@@ -56,10 +57,20 @@ function formattersFor(language: Language): Formatters {
 }
 
 export function I18nProvider({ children, initial }: { children: ReactNode; initial?: Language }) {
+  const workerId = useSession((state) => state.session?.workerId);
   const [language, changeLanguage] = useState<Language>(() => initial ?? firstLanguage());
+  useEffect(() => {
+    if (initial) return;
+    const stored = workerId ? localStorage.getItem(`kanakku.language.worker.${workerId}`) : null;
+    const next = isLanguage(stored) ? stored : firstLanguage();
+    queueMicrotask(() => {
+      if (useSession.getState().session?.workerId === workerId) changeLanguage(next);
+    });
+  }, [workerId, initial]);
   const setLanguage = (next: Language) => {
     changeLanguage(next);
-    saveSetting('language', next);
+    if (workerId) localStorage.setItem(`kanakku.language.worker.${workerId}`, next);
+    else saveSetting('language', next);
   };
   const t = useCallback((key: MessageKey) => messages[language][key], [language]);
   const formatDay = (day: Day) => formattersFor(language).day.format(fromDay(day));

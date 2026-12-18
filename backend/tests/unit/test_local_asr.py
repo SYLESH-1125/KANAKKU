@@ -1,6 +1,7 @@
 import asyncio
 import builtins
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -28,7 +29,7 @@ def test_temporary_audio_is_removed_after_inference_failure(tmp_path: Path, monk
     settings = Settings(_env_file=None, files_dir=tmp_path)
     observed: list[Path] = []
 
-    def fail(path, _settings, _request_id):
+    def fail(path, _settings, _request_id, _speaking, _app_language):
         observed.append(path)
         raise Problem(503, "ASR_UNAVAILABLE", "Unavailable")
 
@@ -53,3 +54,30 @@ def test_unreadable_asr_package_returns_manual_fallback(monkeypatch):
         local_asr._model(Settings(_env_file=None))
     assert result.value.status == 503
     assert result.value.code == "ASR_NOT_INSTALLED"
+
+
+@pytest.mark.parametrize("speaking,effective", [("en", "en"), ("ta", "ta"), ("mixed", "ta"), ("hi", "hi"), ("auto", None)])
+def test_explicit_speaking_mode_controls_whisper_without_translation(monkeypatch, speaking, effective):
+    from faster_whisper import audio as whisper_audio
+
+    calls = []
+
+    class Model:
+        def transcribe(self, _audio, **kwargs):
+            calls.append(kwargs)
+            return [SimpleNamespace(text="A recorded statement")], SimpleNamespace(language=effective, duration=2.0)
+
+    monkeypatch.setattr(whisper_audio, "decode_audio", lambda *_args, **_kwargs: [0] * 32000)
+    monkeypatch.setattr(local_asr, "_model", lambda *_args: Model())
+    result = local_asr._transcribe_file(Path("synthetic.wav"), Settings(_env_file=None, enable_local_asr=True),
+                                        "test", speaking, "en")
+    assert calls[0]["language"] == effective
+    assert calls[0]["task"] == "transcribe"
+    assert result["effectiveLanguage"] == effective
+    assert result["languageReviewRequired"] is False
+
+
+def test_unrelated_script_requires_review_before_financial_interpretation():
+    assert local_asr._language_review_required("लक्ष्मी काम पांच हजार", "en") is True
+    assert local_asr._language_review_required("லக்ஷ்மி வேலை", "en") is True
+    assert local_asr._language_review_required("Lakshmi blouse stitching", "en") is False

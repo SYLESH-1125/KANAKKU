@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, View } from 'react-native';
 
@@ -27,6 +27,7 @@ export function WhatsAppScreen() {
 }
 
 function WorkerWhatsAppScreen() {
+  const router = useRouter();
   const session = useSession((state) => state.session);
   const { t, language } = useI18n();
   const [state, setState] = useState<WhatsAppState>();
@@ -170,7 +171,13 @@ function WorkerWhatsAppScreen() {
       <Button variant="secondary" title="Refresh connection" onPress={() => void refresh()} />
       <Button variant="quiet" title="Change number or cancel" onPress={() => void cancel()} />
     </Card> : null}
-    {state.available && !code && (!state.linked || replacing) ? <Card>
+    {state.available && state.demoSynthetic && !state.linked ? <Card>
+      <ThemedText variant="heading">Private account needed</ThemedText>
+      <ThemedText>This demo workspace is shared. A real WhatsApp number cannot be connected to it, even if you control that number.</ThemedText>
+      <ThemedText>To connect your own WhatsApp, sign out from Profile and create a private worker account. You can then select a WhatsApp number different from your login number.</ThemedText>
+      <Button variant="secondary" title="Use a private account" onPress={() => router.push({ pathname: '/account', params: { ask: 'logOut' } })} />
+    </Card> : null}
+    {state.available && !state.demoSynthetic && !code && (!state.linked || replacing) ? <Card>
       <ThemedText variant="heading">{replacing ? 'Replace WhatsApp connection' : 'Choose your WhatsApp number'}</ThemedText>
       <Choices label="Which number can send the linking message?" value={choice}
         options={[{ value: 'registered', label: 'My registered number' }, { value: 'another', label: 'Another number I control' }]}
@@ -184,6 +191,7 @@ function WorkerWhatsAppScreen() {
       {chosenNumber ? <ThemedText variant="small">Linking sender: {safeNumber(chosenNumber)}. Your login number stays unchanged.</ThemedText> : null}
       <Button title={replacing ? 'Confirm replacement and get code' : 'Get linking code'} loading={working}
         disabled={!chosenNumber} onPress={() => void start()} />
+      {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
       {replacing ? <Button variant="quiet" title="Keep current connection" onPress={() => setReplacing(false)} /> : null}
     </Card> : null}
     <ThemedText variant="small">{t('whatsappPrivacy')}</ThemedText>

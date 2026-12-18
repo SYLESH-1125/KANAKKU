@@ -45,11 +45,16 @@ export type InterpretTextResponse = {
 export type TranscriptResponse = {
   transcript: string;
   language: 'ta' | 'hi' | 'en' | null;
+  speakingLanguage: SpeakingLanguage;
+  effectiveLanguage: 'ta' | 'hi' | 'en';
+  languageReviewRequired: boolean;
   durationSeconds: number;
   provider: 'faster_whisper';
   model: string;
   requiresWorkerReview: true;
 };
+
+export type SpeakingLanguage = 'en' | 'ta' | 'mixed' | 'hi';
 
 export type IncomeStream = {
   id: string;
@@ -171,7 +176,7 @@ export const getOccupationTemplates = (token: string) =>
 export const getIncomeStreams = (token: string) =>
   request<IncomeStream[]>('/stage1/income-streams', { token });
 
-export async function transcribeVoice(token: string, uri: string, signal?: AbortSignal, requestId?: string): Promise<TranscriptResponse> {
+export async function transcribeVoice(token: string, uri: string, speakingLanguage: SpeakingLanguage, appLanguage: 'en' | 'ta' | 'hi', signal?: AbortSignal, requestId?: string): Promise<TranscriptResponse> {
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal?.addEventListener('abort', abort, { once: true });
@@ -179,7 +184,8 @@ export async function transcribeVoice(token: string, uri: string, signal?: Abort
   const timer = setTimeout(() => controller.abort(), 150_000);
   try {
     const url = `${apiBaseUrl()}/stage1/voice/transcribe`;
-    const headers = { Authorization: `Bearer ${token}`, ...(requestId ? { 'X-Voice-Request-ID': requestId } : {}) };
+    const headers = { Authorization: `Bearer ${token}`, 'X-Speaking-Language': speakingLanguage,
+      'X-App-Language': appLanguage, ...(requestId ? { 'X-Voice-Request-ID': requestId } : {}) };
     if (Platform.OS !== 'web') {
       const result = await new File(uri).upload(url, {
         uploadType: UploadType.MULTIPART,

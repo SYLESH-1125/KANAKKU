@@ -104,7 +104,7 @@ export function TrustGraphCanvas({ graph, selected, onSelect }: {
             accessibilityLabel={`${node.type.replaceAll('_', ' ')} ${node.label}`}
             accessibilityState={{ selected: selected?.id === node.id }}
             onPress={() => onSelect(node)} style={{ borderWidth: 1, borderColor: selected?.id === node.id ? '#175CD3' : '#98A2B3',
-              padding: spacing.xs, borderRadius: 8 }}>
+              padding: spacing.xs, minHeight: 44, justifyContent: 'center', borderRadius: 8 }}>
             <ThemedText variant="small">{node.label}</ThemedText>
           </Pressable>)}
         </View>

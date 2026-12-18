@@ -144,6 +144,12 @@ def _quantity(text: str) -> tuple[float | None, tuple[int, int] | None]:
 
 
 def _method_near(text: str, start: int, end: int) -> str:
+    # In speech, "400 through GPay" belongs to this amount even if a previous
+    # split payment said "cash" a few words earlier.
+    after = text[end : min(len(text), end + 32)].casefold()
+    for alias in sorted(_METHODS, key=len, reverse=True):
+        if re.match(rf"\s*(?:(?:through|via|by|using|in)\s+)?{re.escape(alias)}(?!\w)", after):
+            return _METHODS[alias]
     context_start = max(0, start - 24)
     context_end = min(len(text), end + 32)
     context = text[context_start:context_end].casefold()
@@ -272,7 +278,7 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
         before = folded[max(0, amount.start - 36) : amount.start]
         after = folded[amount.end : min(len(folded), amount.end + 24)]
         deferred_after = bool(re.match(
-            r"\s*(?:(?:is|was|will\s+be)\s+)?(?:due|owed|pending|unpaid|outstanding|payable|remains?|remaining)\b",
+            r"\s*(?:(?:is|was|will\s+be)\s+)?(?:still\s+)?(?:due|owed|pending|unpaid|outstanding|payable|remains?|remaining)\b",
             after,
         )) or bool(re.match(r"\s*(?:will|shall)\s+(?:be\s+)?(?:paid|pay|receive)\b", after))
         deferred_before = bool(re.search(
@@ -287,6 +293,8 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
             re.match(r"\s*(?:total|gross|overall|value|work|job)\b", after)
             or re.search(r"\b(total|gross|expected|estimated|agreed|work\s+value|amount)\s*(?:of|is|was|:)?\s*$", before)
             or re.search(r"\b(work|job)\s+(?:was|worth|total)\s*$", before)
+            or (has_work and re.search(r"\b(?:stitch(?:ed)?|blouse|alteration|work|job|service)\b.{0,30}\bfor\s+[a-z][a-z'-]{1,39}\s+for\s*$", before)
+                and not re.search(r"\b(?:received|paid|got|gave)\b", before))
             or (re.search(r"\b(remains?|remaining|balance)\s+from\s*$", before) and amount.paise > 0)
             or re.search(r"மொத்த(?:ம்)?(?:\s+[\w\u0B80-\u0BFF]+)?\s*$", before)
             or re.match(r"\s*மதிப்பு", after)
@@ -356,8 +364,13 @@ def interpret_financial_text(text: str) -> InterpretationCandidate:
         original,
         re.IGNORECASE,
     )
+    for_customer = re.search(r"\bfor\s+([A-Z][a-zA-Z'-]{1,39})\b", original)
     if customer:
         result.customer_name = customer.group(1).strip()
+        result.customer_name_origin = "EXTRACTED"
+        result.matched_patterns.append("counterparty_phrase")
+    elif for_customer:
+        result.customer_name = for_customer.group(1)
         result.customer_name_origin = "EXTRACTED"
         result.matched_patterns.append("counterparty_phrase")
     elif found_service:

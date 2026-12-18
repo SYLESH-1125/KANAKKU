@@ -1,3 +1,4 @@
+import 'expo-sqlite/localStorage/install';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,
@@ -12,12 +13,14 @@ import { File } from 'expo-file-system';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
 
-import { interpretCaptureText, transcribeVoice, type InterpretationCandidate, type InterpretTextResponse } from '@/api/stage1';
+import { interpretCaptureText, transcribeVoice, type InterpretationCandidate, type InterpretTextResponse, type SpeakingLanguage } from '@/api/stage1';
 import { ApiError } from '@/api/client';
 import { Button } from '@/components/button';
+import { Chips } from '@/components/chips';
 import { Field } from '@/components/field';
 import { ThemedText } from '@/components/themed-text';
 import type { Language } from '@/i18n';
+import { useSession } from '@/account/session';
 import { makeStyles, spacing } from '@/theme';
 
 type Props = {
@@ -39,6 +42,12 @@ const stages = {
   hi: ['रिकॉर्डिंग तैयार है', 'ऑडियो भेजा जा रहा है', 'रिकॉर्डिंग सुनी जा रही है', 'आपकी बात समझी जा रही है', 'भुगतान जाँचा जा रहा है', 'समीक्षा के लिए तैयार'],
 } satisfies Record<Language, string[]>;
 
+const reviewLabels = {
+  en: { customer: 'Customer', activity: 'Activity', work: 'Work value', received: 'Received', due: 'Still due', payment: 'Payment' },
+  ta: { customer: 'வாடிக்கையாளர்', activity: 'வேலை', work: 'வேலைத் தொகை', received: 'பெற்றது', due: 'இன்னும் வரவேண்டியது', payment: 'பணம்' },
+  hi: { customer: 'ग्राहक', activity: 'काम', work: 'काम की राशि', received: 'मिला', due: 'अभी बाकी', payment: 'भुगतान' },
+} satisfies Record<Language, Record<string, string>>;
+
 function voiceLog(id: string, stage: string, started?: number) {
   if (__DEV__) console.info(`[VOICE][${id}] ${stage}${started === undefined ? '' : ` duration_ms=${Math.round(performance.now() - started)}`}`);
 }
@@ -51,6 +60,14 @@ function voiceError(id: string, stage: string, error: unknown) {
 export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Props) {
   const styles = useStyles();
   const words = copy[language];
+  const labels = reviewLabels[language];
+  const workerId = useSession((state) => state.session?.workerId);
+  const [speakingLanguage, setSpeakingLanguage] = useState<SpeakingLanguage>(() => {
+    const stored = workerId ? localStorage.getItem(`kanakku.speaking.worker.${workerId}`) : null;
+    return stored === 'en' || stored === 'ta' || stored === 'mixed' || stored === 'hi' ? stored : language;
+  });
+  const [languageWarning, setLanguageWarning] = useState(false);
+  const [showProcessingDetails, setShowProcessingDetails] = useState(false);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(recorder, 250);
   const [uri, setUri] = useState<string | null>(null);
@@ -68,6 +85,7 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
   const stopping = useRef(false);
   const reviewedText = useRef('');
   const activeRequest = useRef<AbortController | null>(null);
+  const audioUriRef = useRef<string | null>(null);
   const player = useAudioPlayer(uri);
   const playerStatus = useAudioPlayerStatus(player);
 
@@ -84,7 +102,25 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
     activeRequest.current?.abort();
     void recorder.stop().catch(() => {});
     void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
+    if (audioUriRef.current && Platform.OS !== 'web') {
+      try { new File(audioUriRef.current).delete(); } catch { /* Temporary file may already be gone. */ }
+    }
   }, [recorder]);
+
+  const chooseSpeakingLanguage = (next: SpeakingLanguage) => {
+    if (next === speakingLanguage) return;
+    requestId.current += 1;
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    setBusy(false);
+    setProcessing(null);
+    setSpeakingLanguage(next);
+    if (workerId) localStorage.setItem(`kanakku.speaking.worker.${workerId}`, next);
+    setCandidate(null);
+    setInterpretation(null);
+    setValidationIssues([]);
+    if (uri) setLanguageWarning(true);
+  };
 
   const start = async () => {
     requestId.current += 1;
@@ -93,8 +129,13 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
     setCandidate(null);
     setInterpretation(null);
     setValidationIssues([]);
+    if (audioUriRef.current && Platform.OS !== 'web') {
+      try { new File(audioUriRef.current).delete(); } catch { /* Temporary file may already be gone. */ }
+    }
+    audioUriRef.current = null;
     setUri(null);
     setCaptured(false);
+    setLanguageWarning(false);
     try {
       const permission = await requestRecordingPermissionsAsync();
       if (!permission.granted) {
@@ -135,13 +176,16 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       if (id !== requestId.current) { voiceLog(voiceRequestId, 'late_transcription_ignored'); return; }
       setCaptured(true);
       setUri(recordingUri);
+      audioUriRef.current = recordingUri;
       setProcessing('transcribing');
       const transcriptionStarted = performance.now();
       voiceLog(voiceRequestId, 'transcription_started');
-      const result = await transcribeVoice(token, recordingUri, controller.signal, voiceRequestId);
+      const result = await transcribeVoice(token, recordingUri, speakingLanguage, language, controller.signal, voiceRequestId);
       if (id !== requestId.current) { voiceLog(voiceRequestId, 'late_interpretation_ignored'); return; }
       voiceLog(voiceRequestId, 'transcription_completed', transcriptionStarted);
       setTranscript(result.transcript);
+      setLanguageWarning(result.languageReviewRequired);
+      if (result.languageReviewRequired) { voiceLog(voiceRequestId, 'language_review_required'); return; }
       setProcessing('interpreting');
       const interpretationStarted = performance.now();
       voiceLog(voiceRequestId, 'interpretation_started');
@@ -160,10 +204,10 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       stopping.current = false;
       if (activeRequest.current === controller) { setBusy(false); setProcessing(null); activeRequest.current = null; }
     }
-  }, [recorder, token, language, incomeStreamId, words]);
+  }, [recorder, token, language, speakingLanguage, incomeStreamId, words]);
 
   const retryAudio = async () => {
-    if (!uri || busy || transcript) return;
+    if (!uri || busy) return;
     const id = ++requestId.current;
     const controller = new AbortController();
     activeRequest.current?.abort();
@@ -174,13 +218,19 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
     setElapsed(0);
     setBusy(true);
     setError('');
+    setLanguageWarning(false);
+    setCandidate(null);
+    setInterpretation(null);
+    setValidationIssues([]);
     setProcessing('transcribing');
     try {
       voiceLog(voiceRequestId, 'transcription_retry_started');
-      const result = await transcribeVoice(token, uri, controller.signal, voiceRequestId);
+      const result = await transcribeVoice(token, uri, speakingLanguage, language, controller.signal, voiceRequestId);
       if (id !== requestId.current) { voiceLog(voiceRequestId, 'late_transcription_ignored'); return; }
       voiceLog(voiceRequestId, 'transcription_completed', totalStarted);
       setTranscript(result.transcript);
+      setLanguageWarning(result.languageReviewRequired);
+      if (result.languageReviewRequired) { voiceLog(voiceRequestId, 'language_review_required'); return; }
       setProcessing('interpreting');
       const interpretationStarted = performance.now();
       const interpreted = await interpretCaptureText(token, result.transcript, language, incomeStreamId, controller.signal, voiceRequestId);
@@ -208,7 +258,7 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
   }, [recorderState.isRecording, recorderState.durationMillis, busy, stop]);
 
   const interpret = async () => {
-    if (!transcript.trim() || !incomeStreamId) return;
+    if (!transcript.trim() || !incomeStreamId || languageWarning) return;
     const id = ++requestId.current;
     const controller = new AbortController();
     activeRequest.current?.abort();
@@ -234,8 +284,12 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
   };
 
   const useDraft = () => {
-    if (!candidate || !interpretation || transcript.trim() !== reviewedText.current) return;
+    if (!candidate || !interpretation || languageWarning || transcript.trim() !== reviewedText.current) return;
     onUseDraft(transcript, interpretation);
+    if (audioUriRef.current && Platform.OS !== 'web') {
+      try { new File(audioUriRef.current).delete(); } catch { /* Temporary file may already be gone. */ }
+      audioUriRef.current = null;
+    }
   };
 
   const stopProcessing = () => {
@@ -244,6 +298,7 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
     activeRequest.current = null;
     setBusy(false);
     setProcessing(null);
+    setLanguageWarning(false);
   };
 
   const discard = async () => {
@@ -260,11 +315,18 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
     setError('');
     setBusy(false);
     setProcessing(null);
+    setLanguageWarning(false);
     await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
   };
 
   const duration = Math.floor(recorderState.durationMillis / 1000);
+  const receivedPaise = candidate?.payments
+    .filter((payment) => payment.status === 'REPORTED_RECEIVED' && payment.direction !== 'OUT')
+    .reduce((sum, payment) => sum + payment.amountPaise, 0) ?? 0;
+  const duePaise = candidate?.agreedAmountPaise === null || candidate?.agreedAmountPaise === undefined
+    ? null : Math.max(0, candidate.agreedAmountPaise - receivedPaise);
   const showProgress = captured || busy || Boolean(candidate);
+  const compactProgress = !busy && Boolean(transcript) && !error && !showProcessingDetails;
   const stepState = (index: number): 'done' | 'active' | 'waiting' | 'failed' => {
     if (error && showProgress && (index === (transcript ? 3 : captured ? 2 : 1))) return 'failed';
     if (candidate) return 'done';
@@ -280,17 +342,26 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
   return (
     <View style={styles.panel}>
       <ThemedText variant="heading">{words.title}</ThemedText>
-      <ThemedText variant="small">{words.manual}</ThemedText>
+      <Chips label={language === 'ta' ? 'பேசும் மொழி' : language === 'hi' ? 'बोलने की भाषा' : 'Speaking language'}
+        value={speakingLanguage} onChange={chooseSpeakingLanguage}
+        options={[
+          { value: 'en', label: 'English' }, { value: 'ta', label: 'தமிழ்' },
+          { value: 'mixed', label: 'Tamil + English' },
+          ...(language === 'hi' ? [{ value: 'hi' as const, label: 'हिन्दी' }] : []),
+        ]} />
       {recorderState.isRecording ? (
         <>
           <ThemedText role="status">● REC · {Math.floor(duration / 60)}:{String(duration % 60).padStart(2, '0')} · max 2 minutes</ThemedText>
           <Button title={words.stop} onPress={stop} loading={busy} />
           <Button variant="quiet" title={words.cancel} onPress={discard} disabled={busy} />
         </>
-      ) : (
+      ) : !uri ? (
         <Button title={words.record} onPress={start} disabled={busy} />
-      )}
-      {showProgress ? <View style={styles.progress} accessibilityLabel={stages[language].map((label, index) => `${label}: ${stepState(index)}`).join(', ')}>
+      ) : null}
+      {compactProgress ? <Button variant="quiet" title={languageWarning
+        ? (language === 'ta' ? 'சொற்களைச் சரிபார்க்கவும் · படிகளைக் காண்' : language === 'hi' ? 'शब्द जाँचें · चरण देखें' : 'Check the words · View steps')
+        : (language === 'ta' ? 'பதிவு தயாராக உள்ளது · படிகளைக் காண்' : language === 'hi' ? 'रिकॉर्डिंग तैयार है · चरण देखें' : 'Recording processed · View steps')} onPress={() => setShowProcessingDetails(true)} /> : null}
+      {showProgress && !compactProgress ? <View style={styles.progress} accessibilityLabel={stages[language].map((label, index) => `${label}: ${stepState(index)}`).join(', ')}>
         {stages[language].map((label, index) => {
           const state = stepState(index);
           return <View key={label} style={styles.step}>
@@ -299,14 +370,17 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
           </View>;
         })}
         {busy ? <ThemedText variant="small" role="status">{elapsed}s · {elapsed >= 10 ? words.manual : words[processing ?? 'preparing']}</ThemedText> : null}
+        {!busy && transcript ? <Button variant="quiet" title={language === 'ta' ? 'படிகளை மறை' : language === 'hi' ? 'चरण छिपाएँ' : 'Hide processing steps'} onPress={() => setShowProcessingDetails(false)} /> : null}
       </View> : null}
       {busy && !recorderState.isRecording ? <Button variant="quiet" title={words.stopProcessing} onPress={stopProcessing} /> : null}
       {uri && !recorderState.isRecording ? (
         <Button variant="quiet" title={playerStatus.playing ? words.pause : words.play} onPress={() => playerStatus.playing ? player.pause() : player.play()} />
       ) : null}
-      {uri && !transcript && error ? <Button variant="secondary" title={words.retry} onPress={retryAudio} disabled={busy} /> : null}
-      <Field label={transcript ? (language === 'ta' ? 'நாங்கள் கேட்டது' : language === 'hi' ? 'हमने जो सुना' : 'What we heard') : words.transcript} value={transcript} onChangeText={(value) => { requestId.current += 1; activeRequest.current?.abort(); activeRequest.current = null; setTranscript(value); setCandidate(null); setInterpretation(null); setValidationIssues([]); setBusy(false); setProcessing(null); }} multiline numberOfLines={4} maxLength={12000} />
-      <Button variant="secondary" title={words.transcribe} onPress={interpret} loading={busy} disabled={!incomeStreamId || !transcript.trim()} />
+      {languageWarning ? <ThemedText role="alert">{language === 'ta' ? 'பதிவின் மொழியைத் தவறாகப் புரிந்திருக்கலாம். சொற்களைச் சரிபார்க்கவும் அல்லது வேறு பேசும் மொழியில் மீண்டும் முயலவும்.' : language === 'hi' ? 'रिकॉर्डिंग की भाषा गलत समझी हो सकती है। शब्द जाँचें या दूसरी बोलने की भाषा चुनें।' : 'We may have misunderstood the recording. Check the words or try another speaking language.'}</ThemedText> : null}
+      <Field label={transcript ? (language === 'ta' ? 'நாங்கள் கேட்டது' : language === 'hi' ? 'हमने जो सुना' : 'What we heard') : words.transcript} value={transcript} onChangeText={(value) => { requestId.current += 1; activeRequest.current?.abort(); activeRequest.current = null; setTranscript(value); setCandidate(null); setInterpretation(null); setValidationIssues([]); setLanguageWarning(false); setBusy(false); setProcessing(null); }} multiline numberOfLines={4} maxLength={12000} />
+      <Button variant="secondary" title={words.transcribe} onPress={interpret} loading={busy} disabled={!incomeStreamId || !transcript.trim() || languageWarning} />
+      {uri && !busy ? <Button variant="secondary" title={language === 'ta' ? 'இதே பதிவை மீண்டும் எழுத்தாக்கு (சொற்களை மாற்றும்)' : language === 'hi' ? 'इसी रिकॉर्डिंग को फिर लिखें (शब्द बदलेंगे)' : 'Transcribe again (replace words)'} onPress={retryAudio} /> : null}
+      {uri && !busy ? <Button variant="quiet" title={language === 'ta' ? 'மீண்டும் பதிவு செய்' : language === 'hi' ? 'फिर रिकॉर्ड करें' : 'Record again'} onPress={start} /> : null}
       {uri ? (
         <>
           <Button variant="quiet" title={words.cancel} onPress={discard} />
@@ -317,14 +391,13 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
           <ThemedText variant="bodyStrong">{words.review}</ThemedText>
           {!interpretation?.safeForWorkCapture ? <ThemedText role="alert">{language === 'ta' ? 'சேமிப்பதற்கு முன் விடுபட்ட விவரங்களைச் சரிபார்த்து நிரப்பவும்.' : language === 'hi' ? 'सहेजने से पहले छूटी हुई जानकारी जाँचें और भरें।' : 'Some details need your review before saving.'}</ThemedText> : null}
           {interpretation?.reviewReasons?.map((reason) => <ThemedText key={reason}>{reason}</ThemedText>)}
-          {candidate.customerName ? <ThemedText>Customer: {candidate.customerName}</ThemedText> : null}
-          {candidate.workDescription ? <ThemedText>Service: {candidate.workDescription}</ThemedText> : null}
-          {candidate.agreedAmountPaise !== null ? <ThemedText>Total: ₹{(candidate.agreedAmountPaise / 100).toFixed(2)}</ThemedText> : null}
-          {candidate.payments.map((payment, index) => <ThemedText key={`${index}-${payment.paymentMethod}`}>Reported {payment.paymentMethod}: ₹{(payment.amountPaise / 100).toFixed(2)} · {payment.status}</ThemedText>)}
-          {candidate.unresolvedFields.length ? <ThemedText>Needs review: {candidate.unresolvedFields.join(', ')}</ThemedText> : null}
-          {candidate.conflictingFields.length ? <ThemedText role="alert">Conflicting details: {candidate.conflictingFields.join(', ')}</ThemedText> : null}
-          {validationIssues.map((item) => <ThemedText key={item} role="alert">Safety check: {item}</ThemedText>)}
-          {candidate.clarificationCandidates.map((item) => <ThemedText key={item}>{item}</ThemedText>)}
+          {candidate.customerName ? <ThemedText>{labels.customer}: {candidate.customerName}</ThemedText> : null}
+          {candidate.workDescription ? <ThemedText>{labels.activity}: {candidate.workDescription}</ThemedText> : null}
+          {candidate.agreedAmountPaise !== null ? <ThemedText>{labels.work}: ₹{(candidate.agreedAmountPaise / 100).toFixed(2)}</ThemedText> : null}
+          {candidate.payments.filter((payment) => payment.status === 'REPORTED_RECEIVED').map((payment, index) => <ThemedText key={`${index}-${payment.paymentMethod}`}>{labels.payment} · {payment.paymentMethod}: ₹{(payment.amountPaise / 100).toFixed(2)}</ThemedText>)}
+          <ThemedText>{labels.received}: ₹{(receivedPaise / 100).toFixed(2)}</ThemedText>
+          {duePaise !== null ? <ThemedText>{labels.due}: ₹{(duePaise / 100).toFixed(2)}</ThemedText> : null}
+          {(candidate.conflictingFields.length > 0 || validationIssues.length > 0) && !interpretation?.reviewReasons?.length ? <ThemedText role="alert">{language === 'ta' ? 'சில விவரங்கள் பொருந்தவில்லை. சேமிப்பதற்கு முன் சரிபார்க்கவும்.' : language === 'hi' ? 'कुछ विवरण मेल नहीं खाते। सहेजने से पहले जाँचें।' : 'Some details do not agree. Check them before saving.'}</ThemedText> : null}
           <Button title={words.use} onPress={useDraft} disabled={busy || !interpretation} />
         </View>
       ) : null}
