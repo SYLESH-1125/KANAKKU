@@ -240,7 +240,7 @@ def snapshot(connection: Connection, worker: UUID, start: date, end: date) -> di
     profile = stage2.financial_profile_snapshot(connection, worker)
     detail = defaultdict(list)
     for p in connection.execute(
-        """select a.id,a.work_event_id,p.id,p.allocated_paise,p.payment_method,p.claim_kind,
+        """select a.id,a.work_event_id,p.id,a.allocated_paise,p.payment_method,p.claim_kind,
                   p.financial_class,p.reported_status,p.paid_at
            from allocation_claims a join payment_claims p
              on p.worker_id=a.worker_id and p.id=a.payment_claim_id
