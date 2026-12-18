@@ -18,6 +18,7 @@ import { useProfile } from '@/profile/profile';
 import { spacing, useColors } from '@/theme';
 import { formatMoney } from '@/utils/money';
 import { WhatsAppDraftsSection } from '../whatsapp-drafts-section';
+import { visibleInboxActions } from '../stage2/inbox-presentation';
 
 function Metric({ label, value, destination }: { label: string; value: string; destination: string }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={`${label}, ${value}`}
@@ -63,7 +64,7 @@ function WorkerFinancialHome() {
     if (!token) { setActions([]); return; }
     let active = true;
     void getStage2Inbox(token).then((items) => {
-      if (active && useSession.getState().session?.token === token) setActions(items);
+      if (active && useSession.getState().session?.token === token) setActions(visibleInboxActions(items));
     }).catch(() => { if (active) setActions([]); });
     return () => { active = false; };
   }, [token]));

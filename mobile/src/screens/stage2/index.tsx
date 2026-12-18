@@ -10,9 +10,9 @@ import { StackScreen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { makeStyles, spacing } from '@/theme';
 import { WhatsAppDraftsSection } from '../whatsapp-drafts-section';
+import { inboxTitle, visibleInboxActions } from './inbox-presentation';
 
 const options: { choice: InboxChoice; label: string }[] = [
-  { choice: 'KEEP_DECLARATION', label: 'Keep my recorded statement' },
   { choice: 'ADD_EVIDENCE', label: 'I will add evidence' },
   { choice: 'PROPOSE_CORRECTION', label: 'I need to correct this' },
   { choice: 'REQUEST_HELP', label: 'I need help' },
@@ -31,6 +31,7 @@ function WorkerStage2Inbox() {
   const [actions, setActions] = useState<InboxAction[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState('');
+  const [openAction, setOpenAction] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!token) return;
@@ -72,6 +73,8 @@ function WorkerStage2Inbox() {
     }
   };
 
+  const visible = actions ? visibleInboxActions(actions) : null;
+
   return (
     <StackScreen>
       <View style={styles.content}>
@@ -84,11 +87,14 @@ function WorkerStage2Inbox() {
         {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
         {!token ? <ThemedText>Sign in to view your actions.</ThemedText> : null}
         {token && actions === null && !problem ? <ThemedText>Loading actions…</ThemedText> : null}
-        {actions?.length === 0 ? <ThemedText>No actions need attention.</ThemedText> : null}
-        {actions?.map((action) => (
+        {visible?.length === 0 ? <ThemedText>No actions need attention. Optional supporting records can be added from a transaction.</ThemedText> : null}
+        {visible?.map((action) => (
           <Card key={action.id} tone={action.reason_code.includes('MISMATCH') || action.reason_code.includes('DISPUTE') ? 'yellow' : 'plain'}>
-            <ThemedText variant="bodyStrong" role="heading">Please check these details</ThemedText>
+            <ThemedText variant="bodyStrong" role="heading">{inboxTitle(action)}</ThemedText>
             <ThemedText>{action.explanation}</ThemedText>
+            <Button variant="secondary" title={openAction === action.id ? 'Hide options' : 'Review'}
+              onPress={() => setOpenAction(openAction === action.id ? null : action.id)} />
+            {openAction === action.id ? <>
             {action.work_event_id ? <Button variant="secondary" title="Inspect affected transaction" onPress={() => router.push({ pathname: '/work/[id]', params: { id: action.work_event_id! } })} /> : null}
             {action.work_event_id ? <Button variant="quiet" title="See supporting relationships" onPress={() => router.push({ pathname: '/stage2-graph', params: { workId: action.work_event_id! } })} /> : null}
             {action.work_event_id && (action.related_type === 'PAYMENT_CLAIM' || action.related_type === 'WORK_EVENT') ?
@@ -101,13 +107,14 @@ function WorkerStage2Inbox() {
                 <Button
                   key={choice}
                   title={label}
-                  variant={choice === 'KEEP_DECLARATION' ? 'secondary' : 'quiet'}
+                  variant="quiet"
                   loading={busy === action.id}
                   disabled={busy !== null}
                   onPress={() => void respond(action, choice)}
                 />
               ))}
             </View>
+            </> : null}
           </Card>
         ))}
         <Button variant="secondary" title="Refresh" onPress={() => void refresh()} />
