@@ -11,6 +11,7 @@ dependencies = [
     "onnxruntime", # runs the receipt reader on this computer, with no paid service
     "pillow",
     "pypdfium2",
+    "reportlab==4.4.9", # Stage 3 portable reports and Stage 4 Passport
     "rapidocr",
     "faster-whisper==1.2.1",
     "av>=11,<19", # faster-whisper 1.2.1 passes metadata_errors, removed in PyAV 19

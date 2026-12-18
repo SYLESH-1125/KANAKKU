@@ -1,7 +1,8 @@
 # Run from a normal PowerShell terminal. Keeps all data and services inside this worktree.
 $ErrorActionPreference = 'Stop'
 $integration = Split-Path -Parent $MyInvocation.MyCommand.Path
-$primary = 'C:\Users\SANJAY S\Downloads\kanakku'
+# Optional shared runtime checkout; defaults to this checkout for a fresh install.
+$primary = if ($env:KANAKKU_RUNTIME_ROOT) { $env:KANAKKU_RUNTIME_ROOT } else { $integration }
 $py = Join-Path $primary '.tools\python313\python.exe'
 $backend = Join-Path $integration 'backend'
 $mobile = Join-Path $integration 'mobile'

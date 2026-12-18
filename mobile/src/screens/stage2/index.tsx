@@ -104,5 +104,3 @@ function WorkerStage2Inbox() {
 }
 
 const useStyles = makeStyles((colors) => ({ content: { gap: spacing.md }, options: { gap: spacing.xs, paddingBottom: spacing.sm }, list: { gap: spacing.xs }, row: { borderBottomWidth: 1, borderBottomColor: colors.surface }, summary: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 64, paddingVertical: spacing.sm } }));
-
-
