@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import AppSettings, Db, Worker
 from app.core.errors import Problem
 from app.services import stage3, stage3_ai
+from app.services.stage3_report_context import transaction_documentation, trustgraph_summary
 
 router = APIRouter(prefix='/stage3', tags=['Stage 3 intelligence'])
 
@@ -42,6 +43,8 @@ async def ask(body: Question, db: Db, worker: Worker, settings: AppSettings) -> 
 def report(db: Db, worker: Worker, start: date | None = None, end: date | None = None) -> dict:
     begin, finish = period(start, end)
     data = stage3.snapshot(db, worker, begin, finish)
+    data['trustgraph_summary'] = trustgraph_summary(db, worker, begin, finish)
+    data['transaction_documentation'] = transaction_documentation(db, worker, begin, finish)
     return {'schema_version': 1, 'snapshot_version': 'stage3-intelligence-v1',
             'report_date': date.today().isoformat(), 'access_scope': 'WORKER_SELF_ONLY',
             'customer_private_information_included': False, 'intelligence': data}
@@ -58,6 +61,9 @@ def _projection(db: Db, worker: Worker, start: date | None, end: date | None,
     from app.services.stage3_report import build_report
     begin, finish = period(start, end)
     data = stage3.snapshot(db, worker, begin, finish)
+    data['trustgraph_summary'] = trustgraph_summary(db, worker, begin, finish)
+    if sections is None or 'transaction_documentation' in sections.split(','):
+        data['transaction_documentation'] = transaction_documentation(db, worker, begin, finish)
     profile, demo_synthetic = db.execute(
         'select profile,demo_synthetic from workers where id=%s', (worker,)).fetchone()
     try:

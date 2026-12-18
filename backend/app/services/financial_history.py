@@ -60,6 +60,7 @@ def list_history(connection: Connection, worker: UUID) -> list[dict[str, Any]]:
     works = [_work(r) for r in connection.execute(WORK + " order by w.created_at desc", (worker, worker, worker)).fetchall()]
     expenses = [{
         "id": str(r[0]), "kind": "EXPENSE", "description": r[1], "category": r[2],
+        "financial_class": "BUSINESS_EXPENSE",
         "amount_paise": r[3], "activity_date": r[4].date().isoformat() if r[4] else None,
         "created_at": r[5].isoformat(), "source": r[6] or "UNKNOWN",
     } for r in connection.execute("""select e.id,e.description,e.category,e.amount_paise,e.paid_at,e.created_at,

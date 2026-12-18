@@ -19,6 +19,7 @@ SECTIONS = (
     'worker_profile', 'income_overview', 'financial_observations', 'occupation_breakdown', 'monthly_income',
     'expenses', 'cash_flow', 'income_stability', 'seasonality',
     'outstanding_payments', 'evidence_summary', 'unresolved_findings',
+    'documentation_readiness', 'transaction_documentation', 'loan_information', 'trustgraph_summary',
     'authorized_household_summary',
 )
 DEFAULT_SECTIONS = tuple(s for s in SECTIONS if s not in ('worker_profile', 'authorized_household_summary'))
@@ -65,7 +66,14 @@ def financial_observations(data: dict) -> list[list[str]]:
                      (f'{money(delivery["gross_earnings_paise"])} gross work value; '
                       f'{money(delivery["net_settlement_paise"])} net settlement recorded.')])
     dairy = detail.get('DAIRY') or {}
-    if dairy.get('missing_detail'):
+    if dairy.get('quantity_litres') is not None:
+        rates = sorted({line['rate_per_litre_paise'] for line in dairy.get('line_items', [])
+                        if line.get('rate_per_litre_paise') is not None})
+        rate_text = (money(rates[0]) if len(rates) == 1 else
+                     f'{money(rates[0])}–{money(rates[-1])}') if rates else 'not recorded'
+        rows.append(['Dairy quantity and rate',
+                     f'{dairy["quantity_litres"]:g} litres recorded at {rate_text} per litre.'])
+    elif dairy.get('missing_detail'):
         rows.append(['Dairy detail', 'Quantity and rate were not recorded; settlement differences cannot be assessed.'])
     if pending:
         count = len(data.get('collections') or [])
@@ -113,6 +121,10 @@ def build_report(data: dict, *, sections: list[str] | None = None,
     content: dict[str, list[list[str]]] = {}
     content['worker_profile'] = [['Worker name', str((worker_profile or {}).get('name') or 'Not provided')],
                                  ['Occupations', ', '.join((worker_profile or {}).get('occupations') or []) or 'Not provided']]
+    if (worker_profile or {}).get('state'):
+        content['worker_profile'].append(['State', str(worker_profile['state'])])
+    if demo_synthetic and (worker_profile or {}).get('district'):
+        content['worker_profile'].append(['District', str(worker_profile['district'])])
     if demo_synthetic:
         content['worker_profile'].append(['Record context', 'Synthetic demonstration account'])
     content['income_overview'] = [[label, money(overview.get(key))] for label, key in (
@@ -126,6 +138,13 @@ def build_report(data: dict, *, sections: list[str] | None = None,
                                   money(m.get('business_expenses_paise'))] for m in data.get('months', [])]
     content['expenses'] = [['Business expenses', money(overview.get('business_expenses_paise'))],
                            ['Personal expenses', money(overview.get('personal_expenses_paise'))]]
+    expense_categories: dict[str, int] = {}
+    for expense in data.get('expenses') or []:
+        category = str(expense.get('category') or 'Unclassified').replace('_', ' ').title()
+        expense_categories[category] = expense_categories.get(category, 0) + int(expense.get('amount_paise') or 0)
+    content['expenses'].extend([category, money(amount)] for category, amount in sorted(expense_categories.items()))
+    if not expense_categories:
+        content['expenses'].append(['Coverage', 'No itemized expenses recorded; spending may be incomplete.'])
     content['cash_flow'] = [['Net business cash flow', money(overview.get('net_business_cash_flow_paise'))],
                             ['Recorded remaining cash flow', money(overview.get('recorded_remaining_cash_flow_paise'))]]
     content['income_stability'] = [['Recorded earning months', str(stability.get('recorded_month_count', 0))],
@@ -138,9 +157,74 @@ def build_report(data: dict, *, sections: list[str] | None = None,
                                         money(c.get('pending_paise')),
                                         str(c.get('due_date') or 'No due date')]
                                        for c in data.get('collections', [])]
-    content['evidence_summary'] = [['Linked payment identities, all time', money(reconciliation.get('established_canonical_receipts_paise'))],
-                                   ['Unresolved payment identities', str(reconciliation.get('unresolved_payment_identity_count', 0))]]
+    evidence_indicator = next((item for item in readiness.get('indicators', [])
+                               if item.get('name') == 'Supporting evidence'), None)
+    content['evidence_summary'] = [
+        ['Selected work evidence coverage', str(evidence_indicator.get('detail')) if evidence_indicator else
+         'Not available for the selected period'],
+        ['Linked payment identities, all time', money(reconciliation.get('established_canonical_receipts_paise'))],
+        ['Unresolved payment identities', str(reconciliation.get('unresolved_payment_identity_count', 0))],
+        ['Assurance limit', 'Linked evidence and payment identities do not independently verify income.'],
+    ]
     content['unresolved_findings'] = [['Pending discrepancies', str(readiness.get('pending_discrepancies', 0))]]
+    content['documentation_readiness'] = [
+        [str(item.get('name') or 'Indicator'),
+         (f'{item.get("state") or "Under review"}. {item.get("detail") or "No detail recorded"}. '
+          f'Next: {item.get("action") or "Review records"}.')]
+        for item in readiness.get('indicators', [])
+    ] or [['Documentation', 'No readiness indicators available.']]
+    movements = data.get('movements') or []
+    loans = [item for item in movements if item.get('category') == 'LOAN']
+    content['loan_information'] = [
+        ['Recorded loan inflow' if item.get('direction') == 'IN' else 'Recorded loan outflow',
+         money(item.get('amount_paise')), str(item.get('date') or 'Date not recorded')]
+        for item in loans
+    ] or [['Recorded loan information', ('No explicit loan movement information is available in this report. '
+           'This does not mean the worker has no debt.')]]
+    content['loan_information'].append(
+        ['Assessment limit', 'This report does not determine affordability, eligibility or lender decisions.'])
+    content['documentation_readiness'].append(
+        ['KANAKKU score', 'No numeric credit score is assigned; documentation indicators are descriptive.'])
+    graph = data.get('trustgraph_summary') or {}
+    content['trustgraph_summary'] = [
+        ['Current work assessed', f'{graph.get("assessed_count", 0)} of {graph.get("work_count", 0)} selected work records'],
+        ['Open contradictions', str(graph.get('open_contradictions', 0))],
+        ['Open evidence gaps', str(graph.get('open_evidence_gaps', 0))],
+        ['Resolved findings', str(graph.get('resolved_findings', 0))],
+        ['Assurance limit', 'TrustGraph shows relationships and findings, not independently verified income.'],
+    ] if graph else [['Assessment status', 'TrustGraph summary is unavailable for this report.']]
+    documentation = data.get('transaction_documentation') or {}
+    score = documentation.get('weighted_assurance')
+    content['transaction_documentation'] = [] if not documentation else [
+        ['Assessed work', (f'{documentation.get("scored_count", 0)} of {documentation.get("work_count", 0)} records; '
+         f'{documentation.get("withheld_count", 0)} scores withheld')],
+        ['Documentation assurance', f'{score}/100' if score is not None else 'Insufficient assessment coverage'],
+        ['Calculation', (f'{documentation.get("earned_points", 0):g} earned of '
+         f'{documentation.get("applicable_points", 0)} applicable weighted points; '
+         'not-applicable checks excluded')],
+    ]
+    if not documentation:
+        content['transaction_documentation'].append(
+            ['Assessment availability', 'Per-work documentation assessment was not included in this snapshot.'])
+    for assessment in documentation.get('records', [])[:12]:
+        label = f'{assessment["work_date"]} · Work {assessment["work_id"][:8]}'
+        value = (f'{assessment["score"]}/100; '
+                 f'{assessment["earned_points"]:g} of {assessment["applicable_points"]} points; '
+                 f'{round(100 * assessment["coverage"])}% assessed coverage'
+                 if assessment['score'] is not None else 'Score withheld: insufficient coverage')
+        content['transaction_documentation'].append([label, value])
+        if assessment['missing_checks']:
+            content['transaction_documentation'].append(
+                ['Review', ', '.join(assessment['missing_checks'][:4])])
+        if assessment['contradictions']:
+            content['transaction_documentation'].append(
+                ['Open contradiction', '; '.join(assessment['contradictions'][:2])])
+    if len(documentation.get('records', [])) > 12:
+        content['transaction_documentation'].append(
+            ['Detailed work shown', 'Latest 12 records; summary includes all selected work.'])
+    content['transaction_documentation'].append(
+        ['Interpretation', ('This versioned demonstration score describes documentation assurance only. '
+         'It is not a credit score, fraud probability, issuer verification or independent audit.')])
     household = readiness.get('household_assessment') if include_household and readiness.get('household_authorized') else None
     content['authorized_household_summary'] = [['Assessment availability', 'Authorized' if household else 'Not available']]
     return {'schema_version': 1, 'report_id': str(uuid4()), 'demo_synthetic': demo_synthetic,
@@ -152,7 +236,8 @@ def build_report(data: dict, *, sections: list[str] | None = None,
                               'unknown_work_count': overview.get('unknown_work_count', 0),
                               'unknown_pending_count': overview.get('unknown_pending_count', 0)},
             'limitations': list(dict.fromkeys([*data.get('missing_information', []),
-                                               *reconciliation.get('limitations', [])])),
+                                               *(item for item in reconciliation.get('limitations', [])
+                                                 if item != 'Expenses are all-time totals; no reporting period was selected.')])),
             'definitions': ['Work performed is accrued value, not money received.',
                             'A linked payment identity is not independent verification of funds.',
                             'Business cash flow is recorded receipts minus recorded business expenses.',
@@ -181,7 +266,8 @@ def render_pdf(report: dict) -> bytes:
     title = ParagraphStyle('title3', parent=style['Title'], fontName=font, fontSize=19,
                            leading=24, textColor=colors.HexColor('#174b91'), alignment=TA_CENTER)
     heading = ParagraphStyle('heading3', parent=style['Heading2'], fontName=font, fontSize=11,
-                             leading=15, textColor=colors.HexColor('#174b91'), spaceBefore=11)
+                             leading=15, textColor=colors.HexColor('#174b91'), spaceBefore=11,
+                             keepWithNext=1)
     normal = ParagraphStyle('normal3', parent=style['Normal'], fontName=font, fontSize=9, leading=13)
     small = ParagraphStyle('small3', parent=normal, fontSize=7, leading=10,
                            textColor=colors.HexColor('#50657b'))

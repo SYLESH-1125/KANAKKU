@@ -1,6 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { useSession } from '@/account/session';
 import { askKanakku, downloadReportPdf, getIntelligence, getReportPreview, type Intelligence, type ReportPreview } from '@/api/stage3';
@@ -10,16 +10,15 @@ import { Chips } from '@/components/chips';
 import { Detail } from '@/components/detail';
 import { Screen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
-import { sharePdf } from '@/utils/share-pdf';
+import { pdfFailureMessage, savePdfBytes, sharePdfBytes } from '@/utils/share-pdf';
 import { spacing, useColors } from '@/theme';
 
 const rupees = (p: number | null | undefined) => p == null ? '—' : `₹${(p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-const esc = (s: string) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] || c));
 type Period = 'month' | 'previous' | 'three' | 'six' | 'twelve' | 'week' | 'day' | 'custom' | 'demo';
-const sections = ['Worker profile', 'Overview', 'Financial analysis', 'Monthly income', 'Occupations', 'Expenses', 'Cash flow', 'Stability', 'Seasonality', 'Outstanding', 'Evidence', 'Findings', 'Household summary'] as const;
+const sections = ['Worker profile', 'Overview', 'Financial analysis', 'Monthly income', 'Occupations', 'Expenses', 'Cash flow', 'Stability', 'Seasonality', 'Outstanding', 'Evidence', 'Findings', 'Documentation readiness', 'Transaction documentation', 'Recorded loan information', 'TrustGraph summary', 'Household summary'] as const;
 type Section = typeof sections[number];
-const sectionKeys: Record<Section,string> = {'Worker profile':'worker_profile',Overview:'income_overview','Financial analysis':'financial_observations','Monthly income':'monthly_income',Occupations:'occupation_breakdown',Expenses:'expenses','Cash flow':'cash_flow',Stability:'income_stability',Seasonality:'seasonality',Outstanding:'outstanding_payments',Evidence:'evidence_summary',Findings:'unresolved_findings','Household summary':'authorized_household_summary'};
+const sectionKeys: Record<Section,string> = {'Worker profile':'worker_profile',Overview:'income_overview','Financial analysis':'financial_observations','Monthly income':'monthly_income',Occupations:'occupation_breakdown',Expenses:'expenses','Cash flow':'cash_flow',Stability:'income_stability',Seasonality:'seasonality',Outstanding:'outstanding_payments',Evidence:'evidence_summary',Findings:'unresolved_findings','Documentation readiness':'documentation_readiness','Transaction documentation':'transaction_documentation','Recorded loan information':'loan_information','TrustGraph summary':'trustgraph_summary','Household summary':'authorized_household_summary'};
 
 export function Stage3Insights() {
   const token = useSession(s => s.session?.token);
@@ -35,7 +34,7 @@ export function Stage3Insights() {
   const [answerSources, setAnswerSources] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [chosen, setChosen] = useState<Section[]>(sections.filter(x=>x!=='Household summary'));
+  const [chosen, setChosen] = useState<Section[]>(sections.filter(x=>x!=='Household summary'&&x!=='Transaction documentation'));
   const [reportPreview,setReportPreview] = useState<ReportPreview|null>(null);
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
@@ -63,22 +62,14 @@ export function Stage3Insights() {
     catch { setAnswer('Could not answer right now. Please try again.'); }
     finally { setBusy(false); }
   };
-  const report = async () => {
-    if (!token || !data) return;
+  const report = async (mode: 'share' | 'save') => {
+    if (!token || !data || !chosen.length) return;
     setBusy(true);
     try {
-      if (Platform.OS === 'web') {
-        const bytes = await downloadReportPdf(token,from,to,chosen.map(x=>sectionKeys[x]));
-        const blob = new Blob([bytes],{type:'application/pdf'});
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');link.href=url;link.download='kanakku-income-report.pdf';link.click();
-        setTimeout(()=>URL.revokeObjectURL(url),30000);
-        return;
-      }
-      const projection = await getReportPreview(token,from,to,chosen.map(x=>sectionKeys[x]));
-      const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:18mm}body{font-family:Arial,'Noto Sans Tamil',sans-serif;color:#17365d;font-size:11pt}h1{color:#124c9c}h2{border-bottom:2px solid #c9d9f0}table{border-collapse:collapse;width:100%}td{padding:9px;border-bottom:1px solid #ccd8e8;text-align:left}section{break-inside:avoid;margin:20px 0}small{color:#52657c}</style></head><body><h1>KANAKKU Income Report</h1><small>Report ${esc(projection.report_id)} · ${esc(from)} to ${esc(to)} · ${esc(projection.generated_at)} · snapshot ${projection.source_snapshot_version}</small>${projection.sections.map(s=>`<section><h2>${esc(s.title)}</h2><table>${s.rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table></section>`).join('')}<h2>Definitions and limitations</h2><ul>${[...projection.definitions,...projection.limitations].map(item=>`<li>${esc(item)}</li>`).join('')}</ul><small>${esc(projection.privacy)} ${esc(projection.disclaimer)}</small></body></html>`;
-      await sharePdf(html, 'KANAKKU Income Report');
-    } catch { setError('Could not generate the report.'); }
+      const bytes = await downloadReportPdf(token, from, to, chosen.map(x => sectionKeys[x]));
+      if (mode === 'share') await sharePdfBytes(bytes, 'KANAKKU Income Report', 'kanakku-income-report.pdf');
+      else await savePdfBytes(bytes, 'KANAKKU Income Report', 'kanakku-income-report.pdf');
+    } catch (failure) { setError(pdfFailureMessage(failure)); }
     finally { setBusy(false); }
   };
   const showPreview = async()=>{
@@ -89,6 +80,17 @@ export function Stage3Insights() {
     finally {setBusy(false)}
   };
   const o = data?.overview;
+  const recentYear = data?.months.at(-1)?.month.slice(0,4);
+  const chartMonths = data?.months.length && data.months.length > 12 && recentYear
+    ? data.months.filter(m => m.month.startsWith(recentYear)) : data?.months || [];
+  const yearTotals = Object.entries((data?.months || []).reduce<Record<string,{received:number;months:number}>>((all,m)=>{
+    const year=m.month.slice(0,4); const item=all[year]||{received:0,months:0};
+    item.received+=m.received_paise;item.months+=1;all[year]=item;return all;
+  },{})).sort(([a],[b])=>a.localeCompare(b));
+  const matchedMonths = chartMonths.map(m=>({current:m,prior:data?.months.find(other=>other.month===`${Number(m.month.slice(0,4))-1}${m.month.slice(4)}`)}))
+    .filter((pair): pair is {current:typeof chartMonths[number];prior:typeof chartMonths[number]}=>Boolean(pair.prior));
+  const matchedCurrent = matchedMonths.reduce((sum,p)=>sum+p.current.received_paise,0);
+  const matchedPrior = matchedMonths.reduce((sum,p)=>sum+p.prior.received_paise,0);
   return <Screen title="Insights" subtitle="Income intelligence from your recorded work">
     <Chips label="Reporting period" value={period} onChange={v=>{setPeriod(v);setData(null);setLoading(true);setReportPreview(null)}} options={[
       {value:'day',label:'Today'},{value:'week',label:'7 days'},{value:'month',label:'This month'},
@@ -115,14 +117,21 @@ export function Stage3Insights() {
         <Button variant="quiet" title="View financial records" onPress={()=>router.push('/history')} />
       </Card>
       <Card><ThemedText variant="heading">Income and expenses by month</ThemedText>
-        <ThemedText variant="small">Blue: received · yellow: business expenses. Recorded months only.</ThemedText>
-        {data.months.length ? data.months.slice(-12).map(m => <View key={m.month} accessible accessibilityLabel={`${m.month}: received ${rupees(m.received_paise)}, expenses ${rupees(m.business_expenses_paise)}`}>
+        <ThemedText variant="small">Blue: received · pale blue: same month last year · yellow: business expenses. Recorded months only.</ThemedText>
+        {chartMonths.length ? chartMonths.map(m => <View key={m.month} accessible accessibilityLabel={`${m.month}: received ${rupees(m.received_paise)}, business expenses ${rupees(m.business_expenses_paise)}${data.months.find(other=>other.month===`${Number(m.month.slice(0,4))-1}${m.month.slice(4)}`)?`, previous year received ${rupees(data.months.find(other=>other.month===`${Number(m.month.slice(0,4))-1}${m.month.slice(4)}`)?.received_paise)}`:''}`}>
           <View style={styles.chartRow}><ThemedText variant="small" style={styles.month}>{m.month.slice(2)}</ThemedText><View style={styles.bars}>
             <View style={[styles.bar,{backgroundColor:colors.brand,width:`${Math.max(2,100*m.received_paise/Math.max(1,...data.months.map(v=>Math.max(v.received_paise,v.business_expenses_paise))))}%`}]} />
+            {data.months.find(other=>other.month===`${Number(m.month.slice(0,4))-1}${m.month.slice(4)}`)&&<View style={[styles.bar,{backgroundColor:colors.brandSoft,width:`${Math.max(2,100*(data.months.find(other=>other.month===`${Number(m.month.slice(0,4))-1}${m.month.slice(4)}`)?.received_paise||0)/Math.max(1,...data.months.map(v=>Math.max(v.received_paise,v.business_expenses_paise))))}%`}]} />}
             <View style={[styles.bar,{backgroundColor:colors.yellowDeep,width:`${Math.max(2,100*m.business_expenses_paise/Math.max(1,...data.months.map(v=>Math.max(v.received_paise,v.business_expenses_paise))))}%`}]} />
           </View><ThemedText variant="small" style={styles.amount}>{rupees(m.received_paise)}</ThemedText></View>
           {data.months.find(other=>other.month===`${Number(m.month.slice(0,4))-1}${m.month.slice(4)}`)&&<ThemedText variant="small">Previous year: {rupees(data.months.find(other=>other.month===`${Number(m.month.slice(0,4))-1}${m.month.slice(4)}`)?.received_paise)}</ThemedText>}
+          {!!m.record_ids.length && <Button variant="quiet" title={`Open ${m.month} work records`} onPress={()=>router.push(`/financial/${m.record_ids[0]}`)} />}
         </View>) : <ThemedText>No dated records in this period.</ThemedText>}</Card>
+      {yearTotals.length>1&&<Card><ThemedText variant="heading">Recorded year comparison</ThemedText>
+        {yearTotals.map(([year,v])=><Detail key={year} label={`${year} · ${v.months} recorded months`} value={rupees(v.received)} />)}
+        {matchedMonths.length>0&&<ThemedText variant="small">Across {matchedMonths.length} matched calendar months: {rupees(matchedCurrent)} received in the later year, compared with {rupees(matchedPrior)} in the preceding year.</ThemedText>}
+        <ThemedText variant="small">Year totals describe recorded months only. Compare matched calendar months when coverage differs; unrecorded months are not zero income.</ThemedText>
+      </Card>}
       <Card><ThemedText variant="heading">Ask KANAKKU</ThemedText>
         <TextInput value={question} onChangeText={setQuestion} placeholder="How much did I earn? / எனக்கு எவ்வளவு பாக்கி?" accessibilityLabel="Financial question" multiline />
         <Button title={busy ? 'Working…' : 'Ask'} onPress={ask} />
@@ -138,8 +147,12 @@ export function Stage3Insights() {
         <Detail label="Average recorded month" value={rupees(data.stability.average_recorded_monthly_paise)} />
         <Detail label="Median recorded month" value={rupees(data.stability.median_recorded_monthly_paise)} />
         <ThemedText>{data.stability.seasonality}</ThemedText></Card>
-      {!!data.seasonality?.observations.length&&<Card><ThemedText variant="heading">Repeated historical patterns</ThemedText>
-        {data.seasonality.observations.map((x,i)=><ThemedText key={i}>{x.explanation}</ThemedText>)}</Card>}
+      <Card><ThemedText variant="heading">Historical seasonality</ThemedText>
+        {data.seasonality?.supported && data.seasonality.observations.length
+          ? data.seasonality.observations.map((x,i)=><ThemedText key={i}>{x.explanation}</ThemedText>)
+          : <ThemedText>{data.seasonality?.explanation || 'More comparable dated history is needed to identify repeated patterns.'}</ThemedText>}
+        <ThemedText variant="small">These are descriptive patterns in recorded history, not forecasts.</ThemedText>
+      </Card>
       <Card><ThemedText variant="heading">Collection opportunities</ThemedText>
         {data.collections.slice(0,5).map(c => <Button key={c.id} variant="quiet" title={`${rupees(c.pending_paise)} pending${c.partial?' · partially paid':''}${c.overdue?' · overdue':''}`} onPress={() => router.push(`/financial/${c.id}`)} />)}
         {!data.collections.length && <ThemedText>No pending work payments recorded for this period.</ThemedText>}</Card>
@@ -161,7 +174,10 @@ export function Stage3Insights() {
         <Detail label="Pending" value={rupees(o.pending_paise)} />
         <ThemedText>{data.missing_information.join(' ')}</ThemedText>
         <ThemedText variant="small">This is a worker-recorded report, not an audited statement or lender certificate.</ThemedText>
-        <Button title={busy ? 'Preparing…' : 'Generate PDF'} onPress={report} disabled={!chosen.length} />
+        <Button title={busy ? 'Preparing…' : 'Share PDF'} onPress={() => void report('share')} disabled={!chosen.length} />
+        <Button variant="secondary" title="Save PDF" onPress={() => void report('save')} disabled={!chosen.length||busy} />
+        <ThemedText variant="small">On a phone, Save PDF opens your Files or save destination picker. On the web, it downloads the PDF.</ThemedText>
+        <ThemedText variant="small">If browser file sharing is unavailable, the PDF opens in a new tab so you can share it from your browser.</ThemedText>
       </Card>}
       <Button variant="secondary" title="See TrustGraph" onPress={() => router.push('/stage2-graph')} />
     </> : null}

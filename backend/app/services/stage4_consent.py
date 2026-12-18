@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from app.core.errors import Problem
 from app.services import stage3
 from app.services.stage3_report import SECTIONS, build_report
+from app.services.stage3_report_context import transaction_documentation, trustgraph_summary
 
 
 def _digest(token: str) -> str:
@@ -24,6 +25,10 @@ def preview(db: Connection, worker: UUID, sections: list[str], start: date, end:
     if start > end or (end - start).days > 1096:
         raise Problem(422, 'INVALID_PERIOD', 'Choose a reporting period of at most three years.')
     data = stage3.snapshot(db, worker, start, end)
+    if 'trustgraph_summary' in sections:
+        data['trustgraph_summary'] = trustgraph_summary(db, worker, start, end)
+    if 'transaction_documentation' in sections:
+        data['transaction_documentation'] = transaction_documentation(db, worker, start, end)
     if 'authorized_household_summary' in sections and not data.get('readiness', {}).get('household_authorized'):
         raise Problem(403, 'HOUSEHOLD_NOT_AUTHORIZED', 'Household information is not authorized for sharing.')
     row = db.execute('select profile,demo_synthetic from workers where id=%s', (worker,)).fetchone()

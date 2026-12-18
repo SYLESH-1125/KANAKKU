@@ -1,6 +1,7 @@
 """Read-only, worker-scoped financial intelligence. All amounts are integer paise."""
 from collections import defaultdict
 from datetime import date
+from decimal import Decimal
 from statistics import mean, median, pstdev
 from typing import Any
 from uuid import UUID
@@ -65,8 +66,11 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
         received = _sum(receipt_rows, 'amount_paise')
     else:
         received = _sum(selected_work, 'received_paise')
-    business = [r for r in expenses if r.get('category') == 'BUSINESS_EXPENSE']
-    personal = [r for r in expenses if r.get('category') != 'BUSINESS_EXPENSE']
+    personal_categories = {'HOUSEHOLD_EXPENSE', 'PERSONAL_EXPENSE'}
+    personal = [r for r in expenses if r.get('category') in personal_categories or
+                r.get('financial_class') in personal_categories]
+    business = [r for r in expenses if r not in personal and
+                (r.get('category') == 'BUSINESS_EXPENSE' or r.get('financial_class') == 'BUSINESS_EXPENSE')]
     business_paise, personal_paise = _sum(business, 'amount_paise'), _sum(personal, 'amount_paise')
     occupation = defaultdict(lambda: {'work_value_paise': 0, 'received_paise': 0,
                                       'pending_paise': 0, 'work_count': 0, 'record_ids': []})
@@ -131,15 +135,19 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
                                 profile['household_assessment'].get('consent_status') == 'CONSENTED_SCOPE' else None,
         'indicators': [
             {'name': 'Income history', 'state': 'Well documented' if len(observed) >= 12 else 'Insufficient history',
-             'detail': f'{len(observed)} recorded earning months', 'action': 'Record work consistently'},
+             'detail': f'{len(observed)} recorded earning {"month" if len(observed) == 1 else "months"}',
+             'action': 'Record work consistently'},
             {'name': 'Income consistency', 'state': 'Insufficient history' if len(stable) < 3 else ('Needs attention' if pstdev(stable)/mean(stable) > .5 else 'Well documented'),
              'detail': 'Based on complete recorded months only', 'action': 'Review monthly variations'},
             {'name': 'Income diversity', 'state': 'Missing information' if not occupation else ('Needs attention' if concentration is not None and concentration > .8 else 'Well documented'),
-             'detail': f'{len(occupation)} recorded occupations', 'action': 'Review occupation contributions'},
+             'detail': f'{len(occupation)} recorded {"occupation" if len(occupation) == 1 else "occupations"}',
+             'action': 'Review occupation contributions'},
             {'name': 'Payment collection', 'state': 'Needs attention' if pending else 'Well documented',
-             'detail': f'{pending} paise outstanding on selected work', 'action': 'Follow up on pending payments'},
+             'detail': f'₹{pending / 100:,.2f} outstanding on selected work',
+             'action': 'Follow up on pending payments' if pending else 'Review collection history'},
             {'name': 'Expenses', 'state': 'Missing information' if not expenses else 'Under review',
-             'detail': f'{len(expenses)} expense records', 'action': 'Record business and personal expenses'},
+             'detail': f'{len(expenses)} expense {"record" if len(expenses) == 1 else "records"}',
+             'action': 'Record business and personal expenses'},
             {'name': 'Supporting evidence', 'state': 'Needs attention' if evidence_count < len(selected_work) else 'Well documented',
              'detail': f'{evidence_count} of {len(selected_work)} work records have linked evidence', 'action': 'Add available receipts or confirmations'},
             {'name': 'Discrepancies', 'state': 'Under review' if profile.get('findings') else 'Well documented',
@@ -164,6 +172,9 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
             'receipts': receipt_rows,
             'expenses': [{'id': r['id'], 'date': r.get('activity_date'), 'category': r.get('category'),
                           'amount_paise': r.get('amount_paise'), 'description': r.get('description')} for r in expenses],
+            'movements': [{'date': r.get('activity_date'), 'category': r.get('category'),
+                           'direction': r.get('direction'), 'amount_paise': r.get('amount_paise')}
+                          for r in selected if r['kind'] == 'MOVEMENT'],
             'collections': [{'id': r['id'], 'date': r.get('activity_date'),
                 'occupation': r.get('occupation'), 'pending_paise': r.get('pending_paise'),
                 'received_paise': r.get('received_paise'), 'partial': bool(r.get('received_paise') and r.get('pending_paise'))}
@@ -231,9 +242,21 @@ def occupation_insights(work: list[dict], selected: list[dict], receipts: list[d
         if 'TAILOR' in name:
             entry['average_order_value_paise'] = entry['known_average_work_value_paise']
         if 'DAIRY' in name:
-            entry['quantity_litres'] = None
-            entry['rate_per_litre_paise'] = None
-            entry['missing_detail'] = 'Quantity and rate require occupation-specific source fields.'
+            lines = [line for item in items for line in item.get('line_items', [])]
+            litres = [line for line in lines if str(line.get('unit') or '').upper() in ('L', 'LITRE', 'LITRES', 'LITER', 'LITERS')
+                      and line.get('quantity') is not None]
+            quantity = sum((Decimal(str(line['quantity'])) for line in litres), Decimal(0))
+            entry['quantity_litres'] = float(quantity) if litres else None
+            amount = sum(int(line['agreed_amount_paise']) for line in litres if line.get('agreed_amount_paise') is not None)
+            known_quantity = sum((Decimal(str(line['quantity'])) for line in litres if line.get('agreed_amount_paise') is not None), Decimal(0))
+            entry['rate_per_litre_paise'] = round(Decimal(amount) / known_quantity) if known_quantity else None
+            entry['line_items'] = [{'work_id': item['id'], 'quantity_litres': line.get('quantity'),
+                                    'agreed_amount_paise': line.get('agreed_amount_paise'),
+                                    'rate_per_litre_paise': round(Decimal(line['agreed_amount_paise']) / Decimal(str(line['quantity'])))
+                                    if line.get('agreed_amount_paise') is not None and line.get('quantity') else None}
+                                   for item in items for line in item.get('line_items', []) if line in litres]
+            if not litres:
+                entry['missing_detail'] = 'No recorded litre quantity is available for this period.'
         if 'TUITION' in name:
             entry['fee_months'] = len({r['activity_date'][:7] for r in items if r.get('activity_date')})
         results[code] = entry
@@ -242,6 +265,16 @@ def occupation_insights(work: list[dict], selected: list[dict], receipts: list[d
 
 def snapshot(connection: Connection, worker: UUID, start: date, end: date) -> dict:
     rows = financial_history.list_history(connection, worker)
+    works_by_id = {r['id']: r for r in rows if r['kind'] == 'WORK'}
+    for line in connection.execute(
+        """select l.work_event_id,l.quantity,l.unit,l.agreed_amount_paise
+           from work_line_items l join work_events w on w.worker_id=l.worker_id and w.id=l.work_event_id
+           join income_streams s on s.worker_id=w.worker_id and s.id=w.income_stream_id
+           where l.worker_id=%s and upper(s.occupation_code) like '%%DAIRY%%'""", (worker,)).fetchall():
+        work = works_by_id.get(str(line[0]))
+        if work is not None:
+            work.setdefault('line_items', []).append({'quantity': str(line[1]) if line[1] is not None else None,
+                                                        'unit': line[2], 'agreed_amount_paise': line[3]})
     profile = stage2.financial_profile_snapshot(connection, worker)
     detail = defaultdict(list)
     for p in connection.execute(

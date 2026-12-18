@@ -6,6 +6,7 @@ import { View } from 'react-native';
 import { getWorkDetail, type WorkDetail } from '@/api/financial-history';
 import { addWorkPayment } from '@/api/stage1';
 import { getTrustGraph, type TrustGraph } from '@/api/stage2';
+import { getTransactionAssessment, type TransactionAssessment } from '@/api/transaction-assessment';
 import { useSession } from '@/account/session';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
@@ -24,15 +25,27 @@ export function WorkDetailScreen() {
 }
 
 function WorkerWorkDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, assessment: assessmentRoute } = useLocalSearchParams<{ id: string; assessment?: string }>();
   const token = useSession((state) => state.session)?.token;
   const { language } = useI18n();
   const [work, setWork] = useState<WorkDetail | null>(null);
   const [graph, setGraph] = useState<TrustGraph | null>(null);
+  const [assessment,setAssessment] = useState<TransactionAssessment|null>(null);
+  const [assessmentOpen,setAssessmentOpen] = useState(assessmentRoute === '1');
+  const [assessmentError,setAssessmentError] = useState(false);
+  const [assessmentLoading,setAssessmentLoading] = useState(false);
   const [error, setError] = useState('');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
   const [busy, setBusy] = useState(false);
+  const loadAssessment = useCallback(async () => {
+    if (!token || !id) return;
+    setAssessmentLoading(true);setAssessmentError(false);
+    try { const value=await getTransactionAssessment(token,id);
+      if(useSession.getState().session?.token===token)setAssessment(value);
+    } catch { if(useSession.getState().session?.token===token)setAssessmentError(true); }
+    finally { if(useSession.getState().session?.token===token)setAssessmentLoading(false); }
+  },[token,id]);
   const refresh = useCallback(async () => {
     if (!token || !id) return;
     try {
@@ -41,11 +54,12 @@ function WorkerWorkDetailScreen() {
       setWork(result);
       setError('');
       void getTrustGraph(token, id).then((value) => { if (useSession.getState().session?.token === token) setGraph(value); }).catch(() => { if (useSession.getState().session?.token === token) setGraph(null); });
+      void loadAssessment();
     } catch {
       if (useSession.getState().session?.token === token) setError('Could not load this saved transaction. Try again when connected.');
     }
-  }, [id, token]);
-  useFocusEffect(useCallback(() => { setWork(null); setGraph(null); void refresh(); }, [refresh]));
+  }, [id, token, loadAssessment]);
+  useFocusEffect(useCallback(() => { setWork(null); setGraph(null); setAssessment(null); void refresh(); }, [refresh]));
 
   const settle = async () => {
     if (!token || !work || busy) return;
@@ -68,7 +82,7 @@ function WorkerWorkDetailScreen() {
     } catch { if (useSession.getState().session?.token === token) setError('Payment was not confirmed. Check the balance before retrying.'); }
     finally { setBusy(false); }
   };
-  return <StackScreen><View style={{ gap: spacing.md }}>
+  return <StackScreen followEnd={assessmentRoute === '1'}><View style={{ gap: spacing.md }}>
     {error ? <ThemedText accessibilityRole="alert">{error}</ThemedText> : null}
     {!token ? <ThemedText>Sign in to inspect this work.</ThemedText> : null}
     {token && !work && !error ? <ThemedText>Loading saved work…</ThemedText> : null}
@@ -117,6 +131,27 @@ function WorkerWorkDetailScreen() {
         {!graph ? <ThemedText variant="small">Assessment may still be processing.</ThemedText> : null}
         <Button variant="secondary" title="View TrustGraph" onPress={() => router.push({ pathname: '/stage2-graph', params: { workId: work.id } })} />
         <Button variant="quiet" title="Open Income Inbox" onPress={() => router.push('/inbox')} /></Card>
+      <Card><ThemedText variant="heading">Transaction assurance</ThemedText>
+        {assessment ? <ThemedText>{assessment.assurance_score==null ? 'Score withheld: limited evidence or missing work value' : `${assessment.assurance_score}/100 transaction assurance`} · {Math.round(assessment.assessment_coverage*100)}% assessed</ThemedText>
+          : assessmentLoading ? <ThemedText>Checking documentation…</ThemedText>
+          : assessmentError ? <ThemedText accessibilityRole="alert">Documentation assessment unavailable.</ThemedText> : null}
+        {assessmentError&&<Button variant="quiet" title="Retry documentation checks" onPress={()=>void loadAssessment()} />}
+        {assessment?.dimensions.map(d=><View key={d.id} style={{paddingVertical:spacing.xs}}>
+          <ThemedText variant="small">{d.label} · {d.score==null?'Not evaluated':`${d.score}/100`} · {d.earned_points}/{d.applicable_points} points</ThemedText>
+          <View accessible accessibilityLabel={`${d.label}: ${d.earned_points} of ${d.applicable_points} points`} style={{height:9,borderRadius:6,backgroundColor:'#C2D0E4',overflow:'hidden'}}><View style={{height:9,width:`${d.applicable_points?Math.min(100,100*d.earned_points/d.applicable_points):0}%`,backgroundColor:'#1D55C4'}} /></View>
+        </View>)}
+        {assessment&&<ThemedText variant="small">{assessment.formula}</ThemedText>}
+        {!!assessment?.contradictions.length&&<ThemedText accessibilityRole="alert">{assessment.contradictions.join(' · ')}</ThemedText>}
+        {assessment&&<Button variant="secondary" title={assessmentOpen?'Hide 12 checks':'Explain 12 checks'} onPress={()=>setAssessmentOpen(!assessmentOpen)} />}
+        {assessmentOpen&&assessment?.checks.map(check=><View key={check.id} style={{paddingVertical:spacing.sm}}>
+          <ThemedText variant="bodyStrong">{check.label} · {check.status.replaceAll('_',' ')}</ThemedText>
+          <ThemedText variant="small">{check.reason} · {check.earned_points}/{check.weight} points</ThemedText>
+          {!!check.evidence_record_ids.length&&<ThemedText variant="small">{check.evidence_record_ids.length} linked supporting records</ThemedText>}
+          {!!check.missing&&<ThemedText variant="small">Missing: {check.missing}</ThemedText>}
+          {check.action&&<ThemedText variant="small">Next step: {check.action}</ThemedText>}
+        </View>)}
+        <ThemedText variant="small">This describes transaction documentation and consistency. It is not a credit, fraud or eligibility score.</ThemedText>
+      </Card>
     </> : null}
     <Button variant="quiet" title="Refresh transaction" onPress={() => void refresh()} />
   </View></StackScreen>;

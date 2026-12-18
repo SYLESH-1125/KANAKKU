@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Platform, Share, View } from 'react-native';
+import { Share, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
 import { useSession } from '@/account/session';
@@ -14,13 +14,16 @@ import { ManyChoices } from '@/components/many-choices';
 import { StackScreen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { spacing } from '@/theme';
-import { sharePdf } from '@/utils/share-pdf';
+import { pdfFailureMessage, savePdfBytes, sharePdfBytes } from '@/utils/share-pdf';
 
 const allSections = [
   ['worker_profile', 'Basic profile'], ['occupation_breakdown', 'Occupations'], ['income_overview', 'Income summary'],
   ['financial_observations', 'Financial analysis'], ['monthly_income', 'Monthly history'], ['expenses', 'Expenses'],
   ['cash_flow', 'Cash flow'], ['outstanding_payments', 'Pending collections'], ['income_stability', 'Income stability'],
   ['seasonality', 'Seasonality'], ['evidence_summary', 'Evidence summary'], ['unresolved_findings', 'Financial discrepancies'],
+  ['documentation_readiness', 'Documentation readiness'], ['loan_information', 'Recorded loan information'],
+  ['trustgraph_summary', 'TrustGraph summary'],
+  ['transaction_documentation', 'Transaction assurance'],
   ['authorized_household_summary', 'Authorized household information'],
 ] as const;
 type Section = (typeof allSections)[number][0];
@@ -29,7 +32,7 @@ const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1)
 export function Stage4Passport() {
   const token = useSession(s => s.session?.token);
   const [months, setMonths] = useState<'3' | '6' | '12' | '24'>('6');
-  const [sections, setSections] = useState<Section[]>(['worker_profile', 'income_overview', 'financial_observations', 'occupation_breakdown', 'monthly_income', 'expenses', 'cash_flow', 'outstanding_payments', 'income_stability', 'evidence_summary', 'unresolved_findings']);
+  const [sections, setSections] = useState<Section[]>(['worker_profile', 'income_overview', 'financial_observations', 'occupation_breakdown', 'monthly_income', 'expenses', 'cash_flow', 'outstanding_payments', 'income_stability', 'evidence_summary', 'unresolved_findings', 'documentation_readiness', 'loan_information', 'trustgraph_summary', 'transaction_documentation']);
   const [recipient, setRecipient] = useState('Demo Financial Reviewer');
   const [purpose, setPurpose] = useState('Financial review');
   const [expiry, setExpiry] = useState<'24' | '72' | '168'>('24');
@@ -76,22 +79,14 @@ export function Stage4Passport() {
     } catch { setError('Could not create secure access.'); }
     finally { setBusy(false); }
   };
-  const exportPdf = async () => {
+  const exportPdf = async (mode: 'share' | 'save') => {
     if (!token || !preview) return;
     setBusy(true);
     try {
-      if (Platform.OS !== 'web') {
-        const escape = (value: string) => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] || c);
-        const html = `<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;color:#17365d}section{margin:18px 0}td{padding:6px;border-bottom:1px solid #ccd8e8}</style></head><body><h1>KANAKKU Financial Passport</h1><p>${escape(start)} to ${escape(end)} · Snapshot ${preview.source_snapshot_version}</p>${preview.sections.map(s => `<section><h2>${escape(s.title)}</h2><table>${s.rows.map(r => `<tr>${r.map(v => `<td>${escape(v)}</td>`).join('')}</tr>`).join('')}</table></section>`).join('')}<h2>Limitations</h2>${preview.limitations.map(v => `<p>${escape(v)}</p>`).join('')}<p>${escape(preview.disclaimer)}</p></body></html>`;
-        await sharePdf(html, 'KANAKKU Financial Passport');
-        return;
-      }
       const bytes = await downloadReportPdf(token, start, end, sections);
-      const blob = new Blob([bytes], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a'); link.href = url; link.download = 'kanakku-financial-passport.pdf'; link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
-    } catch { setError('Could not export PDF.'); }
+      if (mode === 'share') await sharePdfBytes(bytes, 'KANAKKU Financial Passport', 'kanakku-financial-passport.pdf');
+      else await savePdfBytes(bytes, 'KANAKKU Financial Passport', 'kanakku-financial-passport.pdf');
+    } catch (failure) { setError(pdfFailureMessage(failure)); }
     finally { setBusy(false); }
   };
   const accessUrl = created?.url || created?.access_url;
@@ -110,7 +105,10 @@ export function Stage4Passport() {
       <ThemedText variant="small">Snapshot {preview.source_snapshot_version} · Generated {preview.generated_at}</ThemedText>
       {preview.sections.map(section => <Card key={section.key}><ThemedText variant="bodyStrong">{section.title}</ThemedText>{section.rows.map((row, i) => <Detail key={`${section.key}-${i}`} label={row[0]} value={row.slice(1).join(' · ')} />)}</Card>)}
       <Card tone="yellow"><ThemedText variant="bodyStrong">Coverage and limits</ThemedText>{preview.limitations.map((line, i) => <ThemedText key={i}>{line}</ThemedText>)}<ThemedText variant="small">{preview.disclaimer}</ThemedText><ThemedText variant="small">This is a record of information in KANAKKU. It is not a bank statement, government certificate, salary slip or loan approval.</ThemedText></Card>
-      <Button variant="secondary" title="Export my PDF" onPress={exportPdf} disabled={busy} />
+      <Button variant="secondary" title="Share my PDF" onPress={() => void exportPdf('share')} disabled={busy} />
+      <Button variant="quiet" title="Save PDF" onPress={() => void exportPdf('save')} disabled={busy} />
+      <ThemedText variant="small">On a phone, Save PDF opens your Files or save destination picker. On the web, it downloads the PDF.</ThemedText>
+      <ThemedText variant="small">If browser file sharing is unavailable, the PDF opens in a new tab so you can share it from your browser.</ThemedText>
       <ManyChoices label="Explicit consent" value={consent ? ['yes'] : []} onChange={v => setConsent(v.includes('yes'))} options={[{ value: 'yes', label: 'I authorize this recipient to view exactly the selected information until expiry or revocation.' }]} />
       <Button title="Generate secure access" onPress={grant} disabled={!consent || busy} />
     </>}

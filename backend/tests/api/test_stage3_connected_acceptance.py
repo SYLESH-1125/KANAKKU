@@ -99,6 +99,13 @@ def test_divya_capture_evidence_settlement_expense_and_passport(client, db, log_
     assert preview.status_code == 200, preview.text
     assert '850.00' in str(preview.json())
     assert 'Divya' not in str(preview.json())
+    graph_preview = client.get(
+        stage4 + f'/passport/preview?start={today}&end={today}&sections=trustgraph_summary',
+        headers=auth)
+    assert graph_preview.status_code == 200, graph_preview.text
+    graph_rows = graph_preview.json()['sections'][0]['rows']
+    assert graph_rows[0] == ['Current work assessed', '1 of 1 selected work records']
+    assert 'Divya' not in str(graph_rows)
     made = client.post(stage4 + '/grants', headers=auth, json={**older_body,
         'sections': ['income_overview', 'expenses', 'cash_flow']})
     assert made.status_code == 200, made.text

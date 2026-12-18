@@ -37,16 +37,20 @@ if ($LASTEXITCODE -ne 0) { throw 'Database migration failed.' }
 if ($LASTEXITCODE -ne 0) { throw 'Integration demo seed failed.' }
 & $py -m scripts.verify_integration_demo
 if ($LASTEXITCODE -ne 0) { throw 'Integration demo verification failed.' }
-if (Get-NetTCPConnection -LocalPort 8015 -State Listen -ErrorAction SilentlyContinue) {
-    throw 'Port 8015 is occupied. Stop only the process you own before retrying.'
+& $py -m scripts.verify_analysis_demo
+if ($LASTEXITCODE -ne 0) { throw 'Analysis demo verification failed.' }
+$backendListener = Get-NetTCPConnection -LocalPort 8015 -State Listen -ErrorAction SilentlyContinue
+if ($backendListener) {
+    throw "Port 8015 is occupied by PID $($backendListener.OwningProcess). Stop only this integration process before retrying."
 }
-if (Get-NetTCPConnection -LocalPort 8095 -State Listen -ErrorAction SilentlyContinue) {
-    throw 'Port 8095 is occupied. Stop only the process you own before retrying.'
+$mobileListener = Get-NetTCPConnection -LocalPort 8095 -State Listen -ErrorAction SilentlyContinue
+if ($mobileListener) {
+    throw "Port 8095 is occupied by PID $($mobileListener.OwningProcess). Stop only this integration process before retrying."
 }
 $env:KANAKKU_ENABLE_STAGE2_WORKER = 'true'
 $backendProcess = Start-Process -FilePath $py -ArgumentList @('-m','uvicorn','app.main:app','--host','0.0.0.0','--port','8015') -WorkingDirectory $backend -WindowStyle Hidden -PassThru
 Write-Host "Backend PID $($backendProcess.Id): http://$lan`:8015"
 Write-Host "Phone and computer must share Wi-Fi. Expo will start at exp://$lan`:8095"
-Write-Host 'Choose Explore demo workspace, then Nila for the 24-month intelligence journey.'
+Write-Host 'Choose Explore demo workspace: Nila for 24-month Insights or Analysis Demo for transaction assurance.'
 Set-Location -LiteralPath $mobile
 & (Join-Path $mobile 'node_modules\.bin\expo.cmd') start --lan --port 8095

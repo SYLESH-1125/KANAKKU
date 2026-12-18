@@ -1,7 +1,12 @@
-"""Idempotent entry point for the four private integration demo workers."""
+"""Idempotent entry point for the five private integration demo workers."""
 from app.core.config import BACKEND_DIR, get_settings
 from app.db.connection import open_pool
-from scripts import seed_stage1_demo, seed_stage3_longitudinal_demo
+from scripts import (
+    enrich_demo_passports,
+    seed_analysis_demo,
+    seed_stage1_demo,
+    seed_stage3_longitudinal_demo,
+)
 
 
 def main() -> None:
@@ -20,6 +25,8 @@ def main() -> None:
     else:
         print('Three baseline demo workers are present; no baseline records changed.')
     seed_stage3_longitudinal_demo.main()
+    enrich_demo_passports.main()
+    seed_analysis_demo.main()
 
 
 if __name__ == '__main__':

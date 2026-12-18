@@ -24,6 +24,7 @@ const personas = [
   { id: 'arun', name: 'Arun', work: 'Delivery rider', shows: 'Platform earnings and deductions' },
   { id: 'ramesh', name: 'Ramesh', work: 'Dairy worker', shows: 'Quantity and pending settlement' },
   { id: 'nila', name: 'Nila', work: 'Two-year multi-occupation history', shows: 'Income patterns and collection opportunities' },
+  { id: 'analysis', name: 'Analysis Demo', work: 'Synthetic transaction assurance examples', shows: '12 documented checks across varied work records' },
 ] as const;
 
 function DemoChoice() {

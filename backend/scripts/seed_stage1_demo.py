@@ -182,6 +182,7 @@ def add_expense(connection, worker: UUID, stream: UUID, label: str, amount: int,
             amount_paise=amount,
             category=category,
             description=description,
+            paid_at=now,
             payment_method="CASH",
         ),
     )
