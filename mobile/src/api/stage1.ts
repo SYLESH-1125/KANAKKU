@@ -155,6 +155,7 @@ export type ConfirmationStatus = {
   status: 'NOT_REQUESTED' | 'AWAITING_RESPONSE' | 'RESPONDED' | 'EXPIRED';
   response: 'CONFIRMED' | 'DISPUTED' | 'NOT_PAID' | 'NOT_COMPLETED' | null;
   respondedAt: string | null;
+  expiresAt?: string | null;
 };
 
 export type Receivable = {
@@ -342,18 +343,21 @@ export async function attachEvidence(
 
 export const getReceivables = (token: string) => request<Receivable[]>('/stage1/receivables', { token });
 
-export const createConfirmationLink = (token: string, workEventId: string, language: 'en' | 'ta' | 'hi') =>
+export const createConfirmationLink = (token: string, workEventId: string, language: 'en' | 'ta' | 'hi', replacePending = false) =>
   request<ConfirmationLink>(`/stage1/work-events/${workEventId}/confirmation-links`, {
-    method: 'POST', token, json: { language },
+    method: 'POST', token, json: { language, replacePending },
   });
 
-export const createPaymentConfirmationLink = (token: string, workEventId: string, paymentId: string, language: 'en' | 'ta' | 'hi') =>
+export const createPaymentConfirmationLink = (token: string, workEventId: string, paymentId: string, language: 'en' | 'ta' | 'hi', replacePending = false) =>
   request<ConfirmationLink>(`/stage1/work-events/${workEventId}/payments/${paymentId}/confirmation-links`, {
-    method: 'POST', token, json: { language },
+    method: 'POST', token, json: { language, replacePending },
   });
 
 export const getConfirmationStatus = (token: string, workEventId: string) =>
   request<ConfirmationStatus>(`/stage1/work-events/${workEventId}/confirmation-status`, { token });
+
+export const getPaymentConfirmationStatus = (token: string, workEventId: string, paymentId: string) =>
+  request<ConfirmationStatus>(`/stage1/work-events/${workEventId}/payments/${paymentId}/confirmation-status`, { token });
 
 export async function importCsvHistory(
   token: string,

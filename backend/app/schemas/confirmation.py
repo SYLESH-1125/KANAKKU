@@ -6,6 +6,7 @@ from app.schemas.base import Model, Moment
 
 class ConfirmationLinkCreate(Model):
     language: Literal["en", "ta", "hi"] = "en"
+    replace_pending: bool = False
 
 
 class ConfirmationLink(Model):
@@ -32,3 +33,4 @@ class ConfirmationStatus(Model):
     status: Literal["NOT_REQUESTED", "AWAITING_RESPONSE", "RESPONDED", "EXPIRED"]
     response: Literal["CONFIRMED", "DISPUTED", "NOT_PAID", "NOT_COMPLETED"] | None = None
     responded_at: Moment | None = None
+    expires_at: Moment | None = None

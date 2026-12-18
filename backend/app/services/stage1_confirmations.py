@@ -30,7 +30,7 @@ def _hash(token: str) -> bytes:
 
 def create_link(
     connection: Connection, worker: UUID, work_id: UUID, language: str,
-    payment_id: UUID | None = None,
+    payment_id: UUID | None = None, replace_pending: bool = False,
 ) -> tuple[ConfirmationLink, str]:
     token = secrets.token_urlsafe(32)
     request_id = uuid4()
@@ -59,6 +59,27 @@ def create_link(
             if allocated_works != 1:
                 raise Problem(409, "PAYMENT_LINK_SCOPE", "Use a work acknowledgment for a payment shared across jobs.")
             target_type, target_id, version = "PAYMENT_CLAIM", payment_id, payment[0]
+        # Serialize requests for this exact scope so two taps cannot create two live URLs.
+        connection.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                           (f"confirmation:{worker}:{target_type}:{target_id}",))
+        completed = connection.execute(
+            """select 1 from confirmation_requests r join confirmation_responses answer
+                 on answer.worker_id=r.worker_id and answer.request_id=r.id
+                where r.worker_id=%s and r.target_type=%s and r.target_id=%s
+                  and r.claim_version=%s limit 1""",
+            (worker, target_type, target_id, version),
+        ).fetchone()
+        if completed:
+            raise Problem(409, "CONFIRMATION_ALREADY_RESPONDED",
+                          "The customer has already responded to this version.")
+        active = connection.execute(
+            """select id from confirmation_requests where worker_id=%s and target_type=%s
+                 and target_id=%s and answered_at is null and expires_at>now()
+               order by created_at desc limit 1""",
+            (worker, target_type, target_id),
+        ).fetchone()
+        if active and not replace_pending:
+            raise Problem(409, "CONFIRMATION_PENDING", "A customer request is already waiting for a response.")
         (count,) = connection.execute(
             """select count(*) from confirmation_requests
                where worker_id = %s and created_at > now() - interval '1 day'""",
@@ -66,12 +87,13 @@ def create_link(
         ).fetchone()
         if count >= MAX_LINKS_PER_DAY:
             raise Problem(429, "TOO_MANY_CONFIRMATION_LINKS", "Try again later.")
-        connection.execute(
-            """update confirmation_requests set expires_at = now()
-               where worker_id = %s and target_type = %s and target_id = %s
-                 and answered_at is null and expires_at > now()""",
-            (worker, target_type, target_id),
-        )
+        if active:
+            connection.execute(
+                """update confirmation_requests set expires_at = now()
+                   where worker_id = %s and target_type = %s and target_id = %s
+                     and answered_at is null and expires_at > now()""",
+                (worker, target_type, target_id),
+            )
         (expires,) = connection.execute(
             """insert into confirmation_requests
                  (worker_id, id, token_hash, target_type, target_id, claim_version, language, expires_at)
@@ -185,27 +207,35 @@ def answer(
     return True
 
 
-def worker_status(connection: Connection, worker: UUID, work_id: UUID) -> ConfirmationStatus:
+def worker_status(connection: Connection, worker: UUID, work_id: UUID,
+                  payment_id: UUID | None = None) -> ConfirmationStatus:
     if connection.execute(
         "select 1 from work_events where worker_id = %s and id = %s", (worker, work_id)
     ).fetchone() is None:
         raise Problem(404, "WORK_NOT_FOUND", "Work claim not found.")
+    target_type, target_id = ("PAYMENT_CLAIM", payment_id) if payment_id else ("WORK_EVENT", work_id)
+    if payment_id and connection.execute(
+        """select 1 from allocation_claims where worker_id=%s and work_event_id=%s
+             and payment_claim_id=%s""", (worker, work_id, payment_id),
+    ).fetchone() is None:
+        raise Problem(404, "PAYMENT_NOT_FOUND", "Payment is not part of this work.")
     row = connection.execute(
         """select r.answered_at, r.expires_at, response.response, response.answered_at
            from confirmation_requests r left join confirmation_responses response
              on response.worker_id = r.worker_id and response.request_id = r.id
-           where r.worker_id = %s and r.target_type = 'WORK_EVENT' and r.target_id = %s
+           where r.worker_id = %s and r.target_type = %s and r.target_id = %s
            order by r.created_at desc limit 1""",
-        (worker, work_id),
+        (worker, target_type, target_id),
     ).fetchone()
     if row is None:
         return ConfirmationStatus(status="NOT_REQUESTED")
     answered_at, expires_at, response, response_at = row
     if response is not None:
-        return ConfirmationStatus(status="RESPONDED", response=response, responded_at=response_at)
+        return ConfirmationStatus(status="RESPONDED", response=response, responded_at=response_at,
+                                  expires_at=expires_at)
     if answered_at is None and expires_at > datetime.now(UTC):
-        return ConfirmationStatus(status="AWAITING_RESPONSE")
-    return ConfirmationStatus(status="EXPIRED")
+        return ConfirmationStatus(status="AWAITING_RESPONSE", expires_at=expires_at)
+    return ConfirmationStatus(status="EXPIRED", expires_at=expires_at)
 
 
 LABELS = {
