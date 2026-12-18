@@ -74,6 +74,12 @@ KINDS = {
     "OUT": ["BUSINESS_EXPENSE", "HOUSEHOLD_EXPENSE", "LOAN_REPAYMENT", "PERSONAL_TRANSFER"],
 }
 METHODS = ("CASH", "UPI", "BANK")
+OCCUPATION_HINTS = {
+    "TAILOR": ("blouse", "stitch", "alteration", "dress", "tailor"),
+    "TUTOR": ("tuition", "student", "class fee", "teaching"),
+    "DAIRY": ("milk", "dairy", "litre", "liter", "cooperative"),
+    "DELIVERY": ("delivery", "platform payout", "rider", "ride"),
+}
 # No I, L, O or U, the same letters as the app uses.
 LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 INDIA = ZoneInfo("Asia/Kolkata")
@@ -103,6 +109,12 @@ def _code_hash(key: bytes, worker: UUID, code: str) -> bytes:
 
 def mask_number(wa_id: str) -> str:
     return f"+{wa_id[:2]}••••••{wa_id[-4:]}"
+
+
+def suggested_occupation(description: str | None) -> str | None:
+    words = (description or "").casefold()
+    matches = [code for code, hints in OCCUPATION_HINTS.items() if any(hint in words for hint in hints)]
+    return matches[0] if len(matches) == 1 else None
 
 
 def link_status(connection: Connection, worker: UUID) -> tuple[str | None, str | None, datetime | None]:
@@ -969,7 +981,8 @@ def _try_save(context: Context, draft: Draft) -> None:
         context.sender.send(_text(context.wa_id, context.text("saved_canonical")))
 
 
-def save_draft(connection: Connection, files_root: Path, draft: Draft, *, language: str | None = None) -> UUID:
+def save_draft(connection: Connection, files_root: Path, draft: Draft, *, language: str | None = None,
+               income_stream_id: UUID | None = None, work_value_paise: int | None = None) -> UUID:
     """Commit a reviewed WhatsApp draft through the canonical Stage 1 services.
 
     A legacy transaction is retained only as the existing mobile sync projection; Stage 2 reads
@@ -1004,11 +1017,8 @@ def save_draft(connection: Connection, files_root: Path, draft: Draft, *, langua
             "worker_confirmed": True,
             "confirmation_method": "WHATSAPP_SAVE_ACTION",
         },
-        unresolved_fields=(
-            ["agreed_work_value"]
-            if draft.direction == "IN" and draft.category == "WORK_INCOME"
-            else []
-        ),
+        unresolved_fields=(["agreed_work_value"] if draft.direction == "IN" and
+                           draft.category == "WORK_INCOME" and work_value_paise is None else []),
     )
     legacy_id: UUID | None = None
     receipt = None
@@ -1038,22 +1048,28 @@ def save_draft(connection: Connection, files_root: Path, draft: Draft, *, langua
             draft.description,
             [(row[0], row[2], row[3]) for row in service_rows],
         )
-        matched_stream = next((row[0] for row in service_rows if row[0] == matched_service), None)
-        if matched_service and service_rows:
-            matched_stream = next(row[1] for row in service_rows if row[0] == matched_service)
-        if matched_stream is None and len(streams) == 1:
+        hint = suggested_occupation(draft.description)
+        matched_stream = next((row[1] for row in service_rows if row[0] == matched_service), None)
+        if income_stream_id is not None:
+            matched_stream = next((row[0] for row in streams if row[0] == income_stream_id), None)
+            if matched_stream is None:
+                raise Problem(404, "INCOME_STREAM_NOT_FOUND", "Choose one of your own income streams.")
+        if matched_stream is None and hint:
+            matching = [row[0] for row in streams if row[1] == hint]
+            matched_stream = matching[0] if len(matching) == 1 else None
+        if matched_stream is None and len(streams) == 1 and hint is None:
             matched_stream = streams[0][0]
         if matched_stream is None:
             raise Problem(422, "WHATSAPP_STREAM_REQUIRED", "Choose one matching income stream in the KANAKKU app before saving this WhatsApp entry.")
-        service = next((row for row in service_rows if row[0] == matched_service), None)
+        service = next((row for row in service_rows if row[0] == matched_service and row[1] == matched_stream), None)
         line_id, payment_id = stable_id("work-line"), stable_id("payment")
         work_id = stable_id("work-event")
         line = WorkLineInput(
             id=line_id,
             service_id=service[0] if service else None,
             service_label=service[2] if service else (draft.description or "Reported work")[:120],
-            agreed_amount_paise=None,
-            field_origin="EXTRACTED",
+            agreed_amount_paise=work_value_paise,
+            field_origin="EXPLICIT" if work_value_paise is not None else "EXTRACTED",
         )
         payment = PaymentInput(
             id=payment_id,

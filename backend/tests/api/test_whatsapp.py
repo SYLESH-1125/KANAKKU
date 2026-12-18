@@ -418,6 +418,98 @@ def test_a_message_becomes_a_record_only_after_save(client, linked, meta):
     assert snapshot.json()["reported_received_paise"] == 50_000
 
 
+def test_open_whatsapp_draft_is_worker_scoped_and_app_confirm_uses_stage1(client, log_in, meta):
+    worker = log_in(WORKER)
+    other = log_in("+919876543211")
+    code = client.post("/api/v1/whatsapp/link", json={"language": "en"}, headers=worker).json()
+    text(client, f"LINK {code['code']}")
+    text(client, "500 blouse stitching from Lakshmi cash")
+    press(client, meta, "Earned from work")
+
+    drafts = client.get("/api/v1/whatsapp/drafts", headers=worker)
+    assert drafts.status_code == 200
+    assert len(drafts.json()) == 1
+    draft = drafts.json()[0]
+    assert draft["suggestedOccupationCode"] == "TAILOR"
+    assert draft["status"] == "OPEN" and draft["source"] == "WHATSAPP"
+    assert client.get("/api/v1/whatsapp/drafts", headers=other).json() == []
+    assert client.get(f"/api/v1/whatsapp/drafts/{draft['id']}", headers=other).status_code == 404
+    assert client.put(f"/api/v1/whatsapp/drafts/{draft['id']}", headers=other,
+                      json={"amountPaise": 99900}).status_code == 404
+    assert client.delete(f"/api/v1/whatsapp/drafts/{draft['id']}", headers=other).status_code == 404
+    corrected = client.put(f"/api/v1/whatsapp/drafts/{draft['id']}", headers=worker,
+                           json={"description": "Blouse stitching"})
+    assert corrected.status_code == 200
+    assert client.post(f"/api/v1/whatsapp/drafts/{draft['id']}/confirm", headers=worker,
+                       json={"workValuePaise": 50000}).status_code == 422
+    assert client.get("/api/v1/stage1/history", headers=worker).json() == []
+
+    stream = client.post("/api/v1/stage1/income-streams", headers=worker,
+                         json={"occupationCode": "TAILOR", "label": "Tailoring"})
+    assert stream.status_code == 201
+    saved = client.post(f"/api/v1/whatsapp/drafts/{draft['id']}/confirm", headers=worker,
+                        json={"incomeStreamId": stream.json()["id"], "workValuePaise": 50000})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["status"] == "SAVED"
+    repeated = client.post(f"/api/v1/whatsapp/drafts/{draft['id']}/confirm", headers=worker,
+                           json={"incomeStreamId": stream.json()["id"], "workValuePaise": 50000})
+    assert repeated.status_code == 200
+    assert client.get(f"/api/v1/whatsapp/drafts/{draft['id']}", headers=worker).json()["status"] == "SAVED"
+    assert client.get("/api/v1/whatsapp/drafts", headers=worker).json() == []
+    history = client.get("/api/v1/stage1/history", headers=worker).json()
+    assert len(history) == 1
+    assert (history[0]["work_value_paise"], history[0]["received_paise"], history[0]["source"]) == (
+        50000, 50000, "WHATSAPP")
+    assert client.get("/api/v1/stage1/history", headers=other).json() == []
+
+
+def test_worker_can_discard_only_own_open_whatsapp_draft(client, linked, meta):
+    text(client, "500 blouse stitching from Lakshmi cash")
+    [draft] = client.get("/api/v1/whatsapp/drafts", headers=linked).json()
+    assert client.delete(f"/api/v1/whatsapp/drafts/{draft['id']}", headers=linked).status_code == 204
+    assert client.get("/api/v1/whatsapp/drafts", headers=linked).json() == []
+    assert client.get("/api/v1/stage1/history", headers=linked).json() == []
+
+
+def test_app_confirms_whatsapp_draft_against_existing_balance_without_new_work(client, linked, meta):
+    work_id, line_id, payment_id = uuid4(), uuid4(), uuid4()
+    stream = client.get("/api/v1/stage1/income-streams", headers=linked).json()[0]
+    saved = client.post("/api/v1/stage1/captures/work", headers=linked, json={
+        "envelope": {"clientRequestId": str(uuid4()), "capturedAt": "2026-12-18T04:00:00Z"},
+        "incomeStreamId": stream["id"], "workEventId": str(work_id),
+        "counterparty": {"displayName": "Lakshmi"},
+        "lineItems": [{"id": str(line_id), "serviceLabel": "Blouse stitching", "agreedAmountPaise": 150000}],
+        "payments": [{"id": str(payment_id), "amountPaise": 90000, "paymentMethod": "CASH"}],
+        "allocations": [{"paymentClaimId": str(payment_id), "workLineItemId": str(line_id),
+                         "allocatedPaise": 90000}],
+    })
+    assert saved.status_code == 201, saved.text
+    text(client, "500 blouse stitching from Lakshmi cash")
+    press(client, meta, "Earned from work")
+    [draft] = client.get("/api/v1/whatsapp/drafts", headers=linked).json()
+    before = client.get("/api/v1/stage1/history", headers=linked).json()[0]
+    assert (before["work_value_paise"], before["received_paise"], before["pending_paise"]) == (
+        150000, 90000, 60000)
+    reply = client.post(f"/api/v1/whatsapp/drafts/{draft['id']}/confirm", headers=linked,
+                        json={"settlementWorkId": str(work_id)})
+    assert reply.status_code == 200, reply.text
+    duplicate = client.post(f"/api/v1/whatsapp/drafts/{draft['id']}/confirm", headers=linked,
+                            json={"settlementWorkId": str(work_id)})
+    assert duplicate.status_code == 200
+    [after] = client.get("/api/v1/stage1/history", headers=linked).json()
+    assert (after["work_value_paise"], after["received_paise"], after["pending_paise"]) == (
+        150000, 140000, 10000)
+    detail = client.get(f"/api/v1/stage1/work-events/{work_id}/detail", headers=linked).json()
+    whatsapp_payments = [payment for payment in detail["payments"] if payment["source"] == "WHATSAPP"]
+    assert len(whatsapp_payments) == 1
+    assert whatsapp_payments[0]["allocated_paise"] == 50000
+    recent = client.get('/api/v1/whatsapp/drafts?include_saved=true', headers=linked).json()
+    assert len(recent) == 1
+    assert recent[0]['status'] == 'SAVED'
+    assert recent[0]['workEventId'] == str(work_id)
+    assert client.get('/api/v1/whatsapp/drafts', headers=linked).json() == []
+
+
 def test_missing_details_are_asked_for_one_at_a_time(client, linked, meta):
     text(client, "blouse stitching")
     assert "How much" in meta.last_text()

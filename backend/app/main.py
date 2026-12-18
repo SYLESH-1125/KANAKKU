@@ -17,6 +17,7 @@ from app.api import (
     sync,
     transaction_assessment,
     whatsapp,
+    whatsapp_drafts,
 )
 from app.core.config import get_settings
 from app.core.errors import add_error_handlers
@@ -84,6 +85,7 @@ def create_app() -> FastAPI:
     api.include_router(sync.router)
     api.include_router(links.router)
     api.include_router(whatsapp.router)
+    api.include_router(whatsapp_drafts.router)
     api.include_router(stage1.router)
     api.include_router(stage2.router)
     api.include_router(stage3.router)
