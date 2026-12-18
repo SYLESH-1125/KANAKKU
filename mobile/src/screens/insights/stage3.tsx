@@ -16,13 +16,14 @@ import { spacing, useColors } from '@/theme';
 const rupees = (p: number | null | undefined) => p == null ? '—' : `₹${(p / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] || c));
-type Period = 'month' | 'previous' | 'three' | 'six' | 'twelve' | 'week' | 'day' | 'custom';
+type Period = 'month' | 'previous' | 'three' | 'six' | 'twelve' | 'week' | 'day' | 'custom' | 'demo';
 const sections = ['Worker profile', 'Overview', 'Monthly income', 'Occupations', 'Expenses', 'Cash flow', 'Stability', 'Seasonality', 'Outstanding', 'Evidence', 'Findings', 'Household summary'] as const;
 type Section = typeof sections[number];
 const sectionKeys: Record<Section,string> = {'Worker profile':'worker_profile',Overview:'income_overview','Monthly income':'monthly_income',Occupations:'occupation_breakdown',Expenses:'expenses','Cash flow':'cash_flow',Stability:'income_stability',Seasonality:'seasonality',Outstanding:'outstanding_payments',Evidence:'evidence_summary',Findings:'unresolved_findings','Household summary':'authorized_household_summary'};
 
 export function Stage3Insights() {
   const token = useSession(s => s.session?.token);
+  const demoPhone = useSession(s => s.session?.phone);
   const router = useRouter();
   const [period, setPeriod] = useState<Period>('month');
   const [start, setStart] = useState('');
@@ -41,11 +42,11 @@ export function Stage3Insights() {
   const colors = useColors();
   const today = new Date();
   const autoEnd = iso(today);
-  const autoStart = period === 'day' ? autoEnd : period === 'week'
+  const autoStart = period === 'demo' ? '2025-01-01' : period === 'day' ? autoEnd : period === 'week'
     ? iso(new Date(today.getTime() - 6 * 86400000)) : period === 'previous'
     ? iso(new Date(today.getFullYear(), today.getMonth()-1, 1)) : iso(new Date(today.getFullYear(), today.getMonth()-(period==='three'?2:period==='six'?5:period==='twelve'?11:0), 1));
   const from = period === 'custom' ? start : autoStart;
-  const to = period === 'custom' ? end : period === 'previous' ? iso(new Date(today.getFullYear(),today.getMonth(),0)) : autoEnd;
+  const to = period === 'demo' ? '2026-12-31' : period === 'custom' ? end : period === 'previous' ? iso(new Date(today.getFullYear(),today.getMonth(),0)) : autoEnd;
   const valid = /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to;
   useEffect(() => {
     if (!token || !valid) return;
@@ -93,6 +94,7 @@ export function Stage3Insights() {
       {value:'day',label:'Today'},{value:'week',label:'7 days'},{value:'month',label:'This month'},
       {value:'previous',label:'Last month'},{value:'three',label:'3 months'},{value:'six',label:'6 months'},
       {value:'twelve',label:'12 months'},{value:'custom',label:'Custom'}]} />
+    {__DEV__ && demoPhone === '+919000000004' && <Button variant="secondary" title="View full demo history" onPress={()=>{setPeriod('demo');setData(null);setLoading(true);setReportPreview(null)}} />}
     {period === 'custom' && <Card><ThemedText>Dates (YYYY-MM-DD)</ThemedText>
       <TextInput value={start} onChangeText={v=>{setStart(v);setData(null);setLoading(true);setReportPreview(null)}} placeholder="Start" accessibilityLabel="Start date" />
       <TextInput value={end} onChangeText={v=>{setEnd(v);setData(null);setLoading(true);setReportPreview(null)}} placeholder="End" accessibilityLabel="End date" />

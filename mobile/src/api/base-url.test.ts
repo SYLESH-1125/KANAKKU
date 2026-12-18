@@ -44,6 +44,13 @@ describe('API base URL', () => {
     expect(siteUrl()).toBe('http://192.168.1.24:8000');
   });
 
+  it('uses the integrated LAN backend for confirmation links', () => {
+    process.env.EXPO_PUBLIC_API_URL = 'http://10.6.131.62:8015';
+    process.env.EXPO_PUBLIC_API_PORT = '8015';
+    expect(apiBaseUrl()).toBe('http://10.6.131.62:8015/api/v1');
+    expect(siteUrl() + '/c/claim/demo').toBe('http://10.6.131.62:8015/c/claim/demo');
+  });
+
   it('builds local Expo web QR links on FastAPI rather than Metro', () => {
     delete process.env.EXPO_PUBLIC_API_URL;
     process.env.EXPO_PUBLIC_API_PORT = '8002';
