@@ -26,7 +26,7 @@ export type FinancialRow = {
 
 export type WorkDetail = FinancialRow & {
   payments: { id: string; amount_paise: number; method: string; claim_kind: string;
-    status: string; paid_at: string | null; reference: string | null; allocated_paise: number }[];
+    status: string; paid_at: string | null; reference: string | null; allocated_paise: number; source?: string }[];
   evidence: { id: string; target_type: string; target_id: string;
     file_name: string; created_at: string }[];
 };

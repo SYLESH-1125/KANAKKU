@@ -86,11 +86,12 @@ def work_detail(connection: Connection, worker: UUID, work_id: UUID) -> dict[str
     result["payments"] = [{
         "id": str(p[0]), "amount_paise": int(p[1]), "method": p[2], "claim_kind": p[3],
         "status": p[4], "paid_at": p[5].isoformat() if p[5] else None,
-        "reference": p[6], "allocated_paise": int(p[7]),
+        "reference": p[6], "allocated_paise": int(p[7]), "source": p[8] or "UNKNOWN",
     } for p in connection.execute("""select p.id,p.amount_paise,p.payment_method,p.claim_kind,
-        p.reported_status,p.paid_at,p.reference,a.allocated_paise
+        p.reported_status,p.paid_at,p.reference,a.allocated_paise,s.source_type
         from allocation_claims a join payment_claims p
         on p.worker_id=a.worker_id and p.id=a.payment_claim_id
+        left join source_observations s on s.worker_id=p.worker_id and s.id=p.source_observation_id
         where a.worker_id=%s and a.work_event_id=%s order by p.created_at,p.id""",
         (worker, work_id)).fetchall()]
     result["evidence"] = [{

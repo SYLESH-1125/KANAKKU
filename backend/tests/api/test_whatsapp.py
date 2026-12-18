@@ -499,6 +499,10 @@ def test_app_confirms_whatsapp_draft_against_existing_balance_without_new_work(c
     [after] = client.get("/api/v1/stage1/history", headers=linked).json()
     assert (after["work_value_paise"], after["received_paise"], after["pending_paise"]) == (
         150000, 140000, 10000)
+    detail = client.get(f"/api/v1/stage1/work-events/{work_id}/detail", headers=linked).json()
+    whatsapp_payments = [payment for payment in detail["payments"] if payment["source"] == "WHATSAPP"]
+    assert len(whatsapp_payments) == 1
+    assert whatsapp_payments[0]["allocated_paise"] == 50000
 
 
 def test_missing_details_are_asked_for_one_at_a_time(client, linked, meta):

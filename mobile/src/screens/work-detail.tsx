@@ -85,6 +85,7 @@ function WorkerWorkDetailScreen() {
           <View key={payment.id} style={{ paddingVertical: spacing.xs }}>
             <ThemedText>{formatMoney(payment.allocated_paise)} · {payment.method} · {payment.claim_kind}</ThemedText>
             <ThemedText variant="small">{payment.paid_at?.slice(0, 10) ?? 'Date unknown'} · {payment.status}</ThemedText>
+            {payment.source === 'WHATSAPP' ? <ThemedText variant="small">Received through WhatsApp capture</ThemedText> : null}
             {payment.reference ? <ThemedText variant="small">Reference: {payment.reference}</ThemedText> : null}
             {token && payment.allocated_paise > 0 && payment.status === 'REPORTED_RECEIVED' &&
               !/DELIVERY|PLATFORM/i.test(work.occupation ?? '') ?

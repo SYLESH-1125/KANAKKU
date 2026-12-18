@@ -35,9 +35,10 @@ export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
   const [loaded, setLoaded] = useState(false);
   const live = useRef(false);
   const loadingToken = useRef<string | null>(null);
+  const unavailableToken = useRef<string | null>(null);
 
-  const refresh = useCallback(async () => {
-    if (!token || loadingToken.current === token) return;
+  const refresh = useCallback(async (manual = false) => {
+    if (!token || loadingToken.current === token || (!manual && unavailableToken.current === token)) return;
     loadingToken.current = token;
     try {
       const next = await getWhatsAppDrafts(token);
@@ -45,9 +46,11 @@ export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
         setDrafts(next);
         setError('');
         setLoaded(true);
+        unavailableToken.current = null;
       }
     } catch (failure) {
       if (live.current && useSession.getState().session?.token === token) {
+        if (failure instanceof ApiError && [401, 403, 404].includes(failure.status)) unavailableToken.current = token;
         setError(failure instanceof ApiError && failure.status === 404
           ? 'This server cannot load WhatsApp drafts yet. Update and restart the backend, then refresh.'
           : 'Could not load WhatsApp drafts. Check the connection and refresh.');
@@ -59,14 +62,14 @@ export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
     live.current = true;
     setDrafts([]);
     setLoaded(false);
-    setError('');
+    if (unavailableToken.current !== token) setError('');
     void refresh();
     const poll = setInterval(() => { if (AppState.currentState === 'active') void refresh(); }, 8000);
     const foreground = AppState.addEventListener('change', (next) => {
       if (next === 'active') void refresh();
     });
     return () => { live.current = false; clearInterval(poll); foreground.remove(); };
-  }, [refresh]));
+  }, [refresh, token]));
 
   if (!token || (!all && drafts.length === 0 && !error)) return null;
   return <Card>
@@ -96,6 +99,6 @@ export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
         <ThemedText variant="small">{draft.paymentMethod || 'Method needed'}</ThemedText>
       </View>
     </Pressable>)}
-    {all || error ? <Button variant="quiet" title="Refresh drafts" onPress={() => void refresh()} /> : null}
+    {all || error ? <Button variant="quiet" title="Refresh drafts" onPress={() => void refresh(true)} /> : null}
   </Card>;
 }

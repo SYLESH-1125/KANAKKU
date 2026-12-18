@@ -1,4 +1,4 @@
-import { render, screen, userEvent } from '@testing-library/react-native';
+import { act, render, screen, userEvent } from '@testing-library/react-native';
 
 import { useSession } from '@/account/session';
 import { I18nProvider } from '@/i18n';
@@ -30,6 +30,7 @@ test('Home shows only the authenticated worker’s pending WhatsApp draft and op
 });
 
 test('a missing server route is shown as unavailable, never an empty draft list', async () => {
+  const intervals = jest.spyOn(globalThis, 'setInterval');
   useSession.setState({ session: { token: 'worker-token', workerId: 'worker-1', phone: '+919000000001' } });
   globalThis.fetch = jest.fn(async () => ({ ok: false, status: 404,
     json: async () => ({ detail: 'Not Found' }) })) as unknown as typeof fetch;
@@ -38,4 +39,10 @@ test('a missing server route is shown as unavailable, never an empty draft list'
   });
   expect(await screen.findByText(/This server cannot load WhatsApp drafts yet/)).toBeOnTheScreen();
   expect(screen.queryByText(/No WhatsApp drafts are waiting/)).toBeNull();
+  const poll = intervals.mock.calls.find((call) => call[1] === 8000)?.[0] as () => void;
+  await act(async () => { poll(); poll(); });
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  await userEvent.setup().press(screen.getByRole('button', { name: 'Refresh drafts' }));
+  expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+  intervals.mockRestore();
 });
