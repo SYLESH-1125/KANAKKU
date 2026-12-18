@@ -9,6 +9,7 @@ import { Card } from '@/components/card';
 import { StackScreen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { makeStyles, spacing } from '@/theme';
+import { WhatsAppDraftsSection } from '../whatsapp-drafts-section';
 
 const options: { choice: InboxChoice; label: string }[] = [
   { choice: 'KEEP_DECLARATION', label: 'Keep my recorded statement' },
@@ -79,6 +80,7 @@ function WorkerStage2Inbox() {
           Check payments and supporting records that need your attention. Your original entries remain in your history.
         </ThemedText>
         <Button variant="secondary" title="View my TrustGraph" onPress={() => router.push('/stage2-graph')} />
+        <WhatsAppDraftsSection all />
         {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
         {!token ? <ThemedText>Sign in to view your actions.</ThemedText> : null}
         {token && actions === null && !problem ? <ThemedText>Loading actions…</ThemedText> : null}

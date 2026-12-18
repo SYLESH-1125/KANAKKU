@@ -12,6 +12,8 @@ import { LinkRow } from '@/components/link-row';
 import { Progress } from '@/components/progress';
 import { Screen } from '@/components/screen';
 import { DemoButton } from '@/demo/demo-button';
+import { DemoPersonaPortrait } from '@/demo/persona-portrait';
+import { demoPersonaForPhone } from '@/demo/personas';
 import { DemoDataNotice } from '@/components/demo-data-notice';
 import { ThemedText } from '@/components/themed-text';
 import { languages, useI18n } from '@/i18n';
@@ -30,6 +32,7 @@ export function ProfileHome() {
   const look = useLook();
   const family = useFamily((state) => state.members);
   const session = useSession((state) => state.session);
+  const demoPersona = __DEV__ ? demoPersonaForPhone(session?.phone) : undefined;
   const { percent } = profileProgress(profile);
   const change = (step: string) =>
     router.push({ pathname: '/setup/[step]', params: { step, only: '1' } });
@@ -40,7 +43,9 @@ export function ProfileHome() {
       title={profile.name.trim() || t('tabProfile')}
       picture={
         <View style={styles.photo}>
-          <Character pose="face" height={64} width={64} />
+          {demoPersona
+            ? <DemoPersonaPortrait persona={demoPersona} />
+            : <Character pose="face" height={64} width={64} />}
         </View>
       }>
       <DemoDataNotice />
@@ -149,7 +154,7 @@ export function ProfileHome() {
           onPress={() => router.push({ pathname: '/account', params: { ask: 'logOut' } })}
         />
       ) : null}
-      {__DEV__ && session && ['+919000000001', '+919000000002', '+919000000003'].includes(session.phone) ? <>
+      {demoPersona ? <>
         <ThemedText variant="small">Demo workspace · synthetic records</ThemedText>
         {switchError ? <ThemedText accessibilityRole="alert">Could not safely switch while records are waiting to sync.</ThemedText> : null}
         <Button variant="secondary" title="Switch demo worker" onPress={() => {

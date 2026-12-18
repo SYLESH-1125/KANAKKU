@@ -1,0 +1,90 @@
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useRef, useState } from 'react';
+import { AppState, Pressable, View } from 'react-native';
+
+import { useSession } from '@/account/session';
+import { getWhatsAppDrafts, type WhatsAppDraft } from '@/api/whatsapp-drafts';
+import { Button } from '@/components/button';
+import { Card } from '@/components/card';
+import { Icon } from '@/components/icon';
+import { ThemedText } from '@/components/themed-text';
+import { spacing } from '@/theme';
+import { formatMoney } from '@/utils/money';
+
+const categoryName = (value: string | null) => ({
+  WORK_INCOME: 'Work income', BUSINESS_EXPENSE: 'Business expense',
+  HOUSEHOLD_EXPENSE: 'Personal expense', PERSONAL_TRANSFER: 'Transfer or deposit',
+  LOAN_RECEIVED: 'Borrowed money', LOAN_REPAYMENT: 'Loan repayment',
+  OTHER_INCOME: 'Other income', REIMBURSEMENT: 'Reimbursement',
+}[value || ''] || 'Needs classification');
+
+function receivedWhen(value: string) {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(value)) / 60000));
+  if (!Number.isFinite(minutes)) return 'time unknown';
+  if (minutes < 2) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`;
+  return `${Math.floor(minutes / 1440)} days ago`;
+}
+
+export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
+  const token = useSession((state) => state.session?.token);
+  const [drafts, setDrafts] = useState<WhatsAppDraft[]>([]);
+  const [error, setError] = useState(false);
+  const live = useRef(false);
+  const loadingToken = useRef<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (!token || loadingToken.current === token) return;
+    loadingToken.current = token;
+    try {
+      const next = await getWhatsAppDrafts(token);
+      if (live.current && useSession.getState().session?.token === token) {
+        setDrafts(next);
+        setError(false);
+      }
+    } catch {
+      if (live.current) setError(true);
+    } finally { if (loadingToken.current === token) loadingToken.current = null; }
+  }, [token]);
+
+  useFocusEffect(useCallback(() => {
+    live.current = true;
+    setDrafts([]);
+    void refresh();
+    const poll = setInterval(() => { if (AppState.currentState === 'active') void refresh(); }, 8000);
+    const foreground = AppState.addEventListener('change', (next) => {
+      if (next === 'active') void refresh();
+    });
+    return () => { live.current = false; clearInterval(poll); foreground.remove(); };
+  }, [refresh]));
+
+  if (!all && drafts.length === 0) return null;
+  return <Card>
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
+        <Icon name="message" size={26} />
+        <ThemedText variant="heading">Drafts awaiting review · {drafts.length}</ThemedText>
+      </View>
+      {!all && drafts.length > 3 ? <Button variant="quiet" title="View all" onPress={() => router.push('/whatsapp-drafts/index')} /> : null}
+    </View>
+    {error ? <ThemedText accessibilityRole="alert">Could not refresh WhatsApp drafts. Try again.</ThemedText> : null}
+    {all && drafts.length === 0 ? <ThemedText>No WhatsApp drafts are waiting.</ThemedText> : null}
+    {(all ? drafts : drafts.slice(0, 3)).map((draft) => <Pressable key={draft.id}
+      accessibilityRole="button" accessibilityLabel={`Review WhatsApp draft, ${draft.customerName || draft.description || 'details needed'}`}
+      onPress={() => router.push({ pathname: '/whatsapp-drafts/[id]', params: { id: draft.id } })}
+      style={{ minHeight: 56, paddingVertical: spacing.xs, flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm }}>
+      <View style={{ flex: 1 }}>
+        <ThemedText variant="bodyStrong" numberOfLines={1}>{draft.customerName || draft.description || 'Details needed'}</ThemedText>
+        <ThemedText variant="small" numberOfLines={1}>WhatsApp · {draft.description || categoryName(draft.category)}</ThemedText>
+        <ThemedText variant="small">{categoryName(draft.category)} · {receivedWhen(draft.receivedAt)}</ThemedText>
+        {draft.missingFields.length ? <ThemedText variant="small">Needs: {draft.missingFields[0]}</ThemedText> : null}
+      </View>
+      <View style={{ alignItems: 'flex-end' }}>
+        <ThemedText variant="bodyStrong">{draft.amountPaise == null ? 'Amount needed' : formatMoney(draft.amountPaise)}</ThemedText>
+        <ThemedText variant="small">{draft.paymentMethod || 'Method needed'}</ThemedText>
+      </View>
+    </Pressable>)}
+    {all ? <Button variant="quiet" title="Refresh drafts" onPress={() => void refresh()} /> : null}
+  </Card>;
+}

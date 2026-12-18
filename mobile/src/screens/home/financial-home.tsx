@@ -8,6 +8,8 @@ import { getStage2Inbox, type InboxAction } from '@/api/stage2';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Character } from '@/components/character';
+import { DemoPersonaPortrait } from '@/demo/persona-portrait';
+import { demoPersonaForPhone } from '@/demo/personas';
 import { Screen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { useFinancialHistory } from '@/hooks/use-financial-history';
@@ -15,6 +17,7 @@ import { useI18n } from '@/i18n';
 import { useProfile } from '@/profile/profile';
 import { spacing, useColors } from '@/theme';
 import { formatMoney } from '@/utils/money';
+import { WhatsAppDraftsSection } from '../whatsapp-drafts-section';
 
 function Metric({ label, value, destination }: { label: string; value: string; destination: string }) {
   return <Pressable accessibilityRole="button" accessibilityLabel={`${label}, ${value}`}
@@ -65,14 +68,16 @@ function WorkerFinancialHome() {
     return () => { active = false; };
   }, [token]));
   const totals = summarizeFinancialRows(rows ?? []);
-  const demo = __DEV__ && ['0001', '0002', '0003'].some((suffix) => session?.phone.endsWith(suffix));
+  const persona = __DEV__ ? demoPersonaForPhone(session?.phone) : undefined;
+  const demo = Boolean(persona);
   const occupationNames = profile.occupations.map((occupation) => t(occupation)).join(' · ');
   return <Screen title={profile.name ? `Hello, ${profile.name}` : 'Your money'}
     subtitle={occupationNames || undefined}
     picture={<Character pose="face" height={44} width={44} />}
     action={<Pressable accessibilityRole="button" accessibilityLabel="Open Profile" onPress={() => router.push('/profile')}
       style={{ width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.brandSoft }}>
-      <ThemedText variant="bodyStrong">{(profile.name || 'Me').trim().slice(0, 2).toUpperCase()}</ThemedText>
+      {persona ? <DemoPersonaPortrait persona={persona} size={44} />
+        : <ThemedText variant="bodyStrong">{(profile.name || 'Me').trim().slice(0, 2).toUpperCase()}</ThemedText>}
     </Pressable>}>
     {demo ? <ThemedText variant="small">Demo workspace · synthetic records</ThemedText> : null}
     {error ? <Card tone="yellow"><ThemedText accessibilityRole="alert">Could not refresh saved records. Amounts may be out of date.</ThemedText><Button title="Try again" onPress={() => void reload()} /></Card> : null}
@@ -94,6 +99,7 @@ function WorkerFinancialHome() {
         <View style={{ flex: 1 }}><Button variant="secondary" title="Collect" onPress={() => router.push('/history?filter=pending')} /></View>
         <View style={{ flex: 1 }}><Button variant="secondary" title="Receipt" onPress={() => router.push('/history?filter=work')} /></View>
       </View>
+      <WhatsAppDraftsSection />
       {actions.length > 0 ? <Card tone="yellow"><ThemedText variant="heading">Needs attention</ThemedText>
         <Button variant="quiet" title={actions[0].explanation} onPress={() => actions[0].work_event_id
           ? router.push({ pathname: '/work/[id]', params: { id: actions[0].work_event_id } }) : router.push('/inbox')} />

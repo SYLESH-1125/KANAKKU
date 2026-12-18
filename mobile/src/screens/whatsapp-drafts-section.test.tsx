@@ -1,0 +1,30 @@
+import { render, screen, userEvent } from '@testing-library/react-native';
+
+import { useSession } from '@/account/session';
+import { I18nProvider } from '@/i18n';
+import { WhatsAppDraftsSection } from './whatsapp-drafts-section';
+
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
+  router: { push: (...args: unknown[]) => mockPush(...args) },
+}));
+
+test('Home shows only the authenticated worker’s pending WhatsApp draft and opens review', async () => {
+  process.env.EXPO_PUBLIC_API_URL = 'http://server.test';
+  useSession.setState({ session: { token: 'worker-token', workerId: 'worker-1', phone: '+919000000001' } });
+  globalThis.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => [{
+    id: 'draft-1', status: 'OPEN', source: 'WHATSAPP', receivedAt: new Date().toISOString(),
+    amountPaise: 50000, customerName: 'Lakshmi', description: 'Blouse stitching',
+    paymentMethod: 'CASH', direction: 'IN', category: 'WORK_INCOME',
+    occurredOn: null, suggestedOccupationCode: 'TAILOR', missingFields: [], hasReceipt: false,
+  }] })) as unknown as typeof fetch;
+  const user = userEvent.setup();
+  await render(<WhatsAppDraftsSection />, {
+    wrapper: ({ children }) => <I18nProvider initial="en">{children}</I18nProvider>,
+  });
+  expect(await screen.findByText('Drafts awaiting review · 1')).toBeOnTheScreen();
+  expect(screen.getByText('Lakshmi')).toBeOnTheScreen();
+  await user.press(screen.getByRole('button', { name: /Review WhatsApp draft/ }));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/whatsapp-drafts/[id]', params: { id: 'draft-1' } });
+});
