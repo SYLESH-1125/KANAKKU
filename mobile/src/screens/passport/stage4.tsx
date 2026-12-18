@@ -18,7 +18,8 @@ import { sharePdf } from '@/utils/share-pdf';
 
 const allSections = [
   ['worker_profile', 'Basic profile'], ['occupation_breakdown', 'Occupations'], ['income_overview', 'Income summary'],
-  ['monthly_income', 'Monthly history'], ['expenses', 'Business expenses'], ['income_stability', 'Income stability'],
+  ['financial_observations', 'Financial analysis'], ['monthly_income', 'Monthly history'], ['expenses', 'Expenses'],
+  ['cash_flow', 'Cash flow'], ['outstanding_payments', 'Pending collections'], ['income_stability', 'Income stability'],
   ['seasonality', 'Seasonality'], ['evidence_summary', 'Evidence summary'], ['unresolved_findings', 'Financial discrepancies'],
   ['authorized_household_summary', 'Authorized household information'],
 ] as const;
@@ -28,7 +29,7 @@ const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1)
 export function Stage4Passport() {
   const token = useSession(s => s.session?.token);
   const [months, setMonths] = useState<'3' | '6' | '12' | '24'>('6');
-  const [sections, setSections] = useState<Section[]>(['worker_profile', 'occupation_breakdown', 'income_overview', 'monthly_income', 'expenses', 'income_stability', 'evidence_summary', 'unresolved_findings']);
+  const [sections, setSections] = useState<Section[]>(['worker_profile', 'income_overview', 'financial_observations', 'occupation_breakdown', 'monthly_income', 'expenses', 'cash_flow', 'outstanding_payments', 'income_stability', 'evidence_summary', 'unresolved_findings']);
   const [recipient, setRecipient] = useState('Demo Financial Reviewer');
   const [purpose, setPurpose] = useState('Financial review');
   const [expiry, setExpiry] = useState<'24' | '72' | '168'>('24');
@@ -105,9 +106,10 @@ export function Stage4Passport() {
     <Button title="Preview selected information" onPress={showPreview} disabled={!valid || busy} />
     {preview && <>
       <ThemedText variant="heading">Financial passport preview</ThemedText>
+      {preview.demo_synthetic && <ThemedText variant="small">Synthetic demonstration account · illustrative financial records</ThemedText>}
       <ThemedText variant="small">Snapshot {preview.source_snapshot_version} · Generated {preview.generated_at}</ThemedText>
       {preview.sections.map(section => <Card key={section.key}><ThemedText variant="bodyStrong">{section.title}</ThemedText>{section.rows.map((row, i) => <Detail key={`${section.key}-${i}`} label={row[0]} value={row.slice(1).join(' · ')} />)}</Card>)}
-      <Card tone="yellow"><ThemedText variant="bodyStrong">Coverage and limits</ThemedText>{preview.limitations.map((line, i) => <ThemedText key={i}>{line}</ThemedText>)}<ThemedText variant="small">This is a record of information in KANAKKU. It is not a bank statement, government certificate, salary slip or loan approval.</ThemedText></Card>
+      <Card tone="yellow"><ThemedText variant="bodyStrong">Coverage and limits</ThemedText>{preview.limitations.map((line, i) => <ThemedText key={i}>{line}</ThemedText>)}<ThemedText variant="small">{preview.disclaimer}</ThemedText><ThemedText variant="small">This is a record of information in KANAKKU. It is not a bank statement, government certificate, salary slip or loan approval.</ThemedText></Card>
       <Button variant="secondary" title="Export my PDF" onPress={exportPdf} disabled={busy} />
       <ManyChoices label="Explicit consent" value={consent ? ['yes'] : []} onChange={v => setConsent(v.includes('yes'))} options={[{ value: 'yes', label: 'I authorize this recipient to view exactly the selected information until expiry or revocation.' }]} />
       <Button title="Generate secure access" onPress={grant} disabled={!consent || busy} />

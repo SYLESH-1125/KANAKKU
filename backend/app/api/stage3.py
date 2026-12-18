@@ -58,10 +58,12 @@ def _projection(db: Db, worker: Worker, start: date | None, end: date | None,
     from app.services.stage3_report import build_report
     begin, finish = period(start, end)
     data = stage3.snapshot(db, worker, begin, finish)
-    profile = db.execute('select profile from workers where id=%s', (worker,)).fetchone()[0] or {}
+    profile, demo_synthetic = db.execute(
+        'select profile,demo_synthetic from workers where id=%s', (worker,)).fetchone()
     try:
         return build_report(data, sections=sections.split(',') if sections else None,
-                            worker_profile=profile, include_household=include_household)
+                            worker_profile=profile or {}, include_household=include_household,
+                            demo_synthetic=demo_synthetic)
     except ValueError as error:
         raise Problem(422, 'INVALID_SECTION', str(error)) from error
 

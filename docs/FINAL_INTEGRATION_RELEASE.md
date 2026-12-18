@@ -25,6 +25,8 @@ Fresh disposable database migrations 0001–0027 passed. Existing isolated demo 
 
 `backend/scripts/verify_integration_demo.py` checks the persisted baseline totals and Nila's longitudinal series. `backend/scripts/verify_live_stage4.py` exercises a synthetic LAN grant, selected sections, reviewer PDF, clarification, worker answer and revocation, leaving a revoked synthetic grant in Access History. Run it only after the demo backend starts with `KANAKKU_REVIEWER_BASE_URL` set to its printed LAN origin.
 
+The Meena, Arun and Ramesh passports preserve their baseline financial totals. Their optional **Financial analysis** section derives occupation contributions, pending collection actions, platform settlement treatment and missing expense/history caveats from those synthetic records. Preview and PDF label these accounts as synthetic demonstrations. Run `python -m scripts.verify_demo_passports` against the isolated demo database to regenerate and inspect the three PDFs under `backend/var/demo-passports/`. These accounts have one recorded earning month; the report does not invent stability or annual seasonality.
+
 The Stage 3 versioned financial intelligence route is `GET /api/v1/stage3/snapshot`, authenticated and worker-scoped. It uses the dated Stage 1 history and Stage 2 schema version 2 financial profile; the latter contains all-time totals and is not added to monthly income. Stage 4 persists a selected projection of this dated snapshot when the worker grants access. Later transactions do not mutate an earlier grant.
 
 ## WhatsApp routing

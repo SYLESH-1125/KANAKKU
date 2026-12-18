@@ -26,11 +26,12 @@ def preview(db: Connection, worker: UUID, sections: list[str], start: date, end:
     data = stage3.snapshot(db, worker, start, end)
     if 'authorized_household_summary' in sections and not data.get('readiness', {}).get('household_authorized'):
         raise Problem(403, 'HOUSEHOLD_NOT_AUTHORIZED', 'Household information is not authorized for sharing.')
-    row = db.execute('select profile from workers where id=%s', (worker,)).fetchone()
+    row = db.execute('select profile,demo_synthetic from workers where id=%s', (worker,)).fetchone()
     if row is None:
         raise Problem(404, 'WORKER_NOT_FOUND', 'Worker not found.')
     return build_report(data, sections=sections, worker_profile=row[0] or {},
-                        include_household='authorized_household_summary' in sections)
+                        include_household='authorized_household_summary' in sections,
+                        demo_synthetic=row[1])
 
 
 def create_grant(db: Connection, worker: UUID, recipient: str, purpose: str,

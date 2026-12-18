@@ -18,7 +18,7 @@ export type Intelligence = {
 };
 
 export type ReportPreview = { schema_version: number; report_id: string; generated_at: string;
-  source_snapshot_version: number; period: {start:string;end:string};
+  source_snapshot_version: number; demo_synthetic?: boolean; period: {start:string;end:string};
   sections: {key:string;title:string;rows:string[][]}[]; limitations:string[]; definitions:string[];privacy:string;disclaimer:string };
 
 const query = (start: string, end: string) => `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}`;

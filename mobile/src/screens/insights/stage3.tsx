@@ -17,9 +17,9 @@ const rupees = (p: number | null | undefined) => p == null ? '—' : `₹${(p / 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] || c));
 type Period = 'month' | 'previous' | 'three' | 'six' | 'twelve' | 'week' | 'day' | 'custom' | 'demo';
-const sections = ['Worker profile', 'Overview', 'Monthly income', 'Occupations', 'Expenses', 'Cash flow', 'Stability', 'Seasonality', 'Outstanding', 'Evidence', 'Findings', 'Household summary'] as const;
+const sections = ['Worker profile', 'Overview', 'Financial analysis', 'Monthly income', 'Occupations', 'Expenses', 'Cash flow', 'Stability', 'Seasonality', 'Outstanding', 'Evidence', 'Findings', 'Household summary'] as const;
 type Section = typeof sections[number];
-const sectionKeys: Record<Section,string> = {'Worker profile':'worker_profile',Overview:'income_overview','Monthly income':'monthly_income',Occupations:'occupation_breakdown',Expenses:'expenses','Cash flow':'cash_flow',Stability:'income_stability',Seasonality:'seasonality',Outstanding:'outstanding_payments',Evidence:'evidence_summary',Findings:'unresolved_findings','Household summary':'authorized_household_summary'};
+const sectionKeys: Record<Section,string> = {'Worker profile':'worker_profile',Overview:'income_overview','Financial analysis':'financial_observations','Monthly income':'monthly_income',Occupations:'occupation_breakdown',Expenses:'expenses','Cash flow':'cash_flow',Stability:'income_stability',Seasonality:'seasonality',Outstanding:'outstanding_payments',Evidence:'evidence_summary',Findings:'unresolved_findings','Household summary':'authorized_household_summary'};
 
 export function Stage3Insights() {
   const token = useSession(s => s.session?.token);
@@ -154,6 +154,7 @@ export function Stage3Insights() {
         <ThemedText variant="small">Include sections</ThemedText>
         <View style={styles.sections}>{sections.map(name=><Pressable key={name} role="checkbox" aria-checked={chosen.includes(name)} onPress={()=>{setChosen(old=>old.includes(name)?old.filter(x=>x!==name):[...old,name]);setReportPreview(null)}} style={[styles.chip,{backgroundColor:chosen.includes(name)?colors.brandSoft:colors.paper}]}><ThemedText variant="small">{chosen.includes(name)?'✓ ':''}{name}</ThemedText></Pressable>)}</View>
         <Button variant="secondary" title="Preview selected sections" onPress={showPreview} disabled={!chosen.length} />
+        {reportPreview?.demo_synthetic && <ThemedText variant="small">Synthetic demonstration account · illustrative financial records</ThemedText>}
         {reportPreview?.sections.map(s=><View key={s.key}><ThemedText variant="heading">{s.title}</ThemedText>{s.rows.map((r,i)=><Detail key={i} label={r[0]||'Record'} value={r.slice(1).join(' · ')||'—'} />)}</View>)}
         <Detail label="Received" value={rupees(o.received_paise)} />
         <Detail label="Business expenses" value={rupees(o.business_expenses_paise)} />
