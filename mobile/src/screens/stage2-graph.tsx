@@ -62,6 +62,9 @@ function WorkerTrustGraphScreen() {
   const loadGraph = useCallback(async (id: string) => {
     if (!token || !id) return;
     setBusy(true);
+    setGraph(null);
+    setSelected(null);
+    setPaymentLink(null);
     try {
       const result = await getTrustGraph(token, id);
       if (tokenRef.current !== token) return;
@@ -81,6 +84,8 @@ function WorkerTrustGraphScreen() {
   const changeScope = useCallback(async (next: 'transaction' | 'worker' | 'household') => {
     if (!token) return;
     setScope(next);
+    setGraph(null);
+    setSelected(null);
     if (next === 'transaction') {
       if (workId) await loadGraph(workId);
       return;
@@ -234,6 +239,16 @@ function WorkerTrustGraphScreen() {
               <ThemedText variant="small">{graph.nodes.length} records · {graph.edges.length} relationships · {graph.assessment_status.replaceAll('_', ' ')}</ThemedText>
               <TrustGraphCanvas graph={graph} selected={selected} onSelect={setSelected} />
             </Card>
+            <View style={styles.keyRecords} accessibilityLabel="Important financial records in this graph">
+              <ThemedText variant="bodyStrong">Payments and supporting records</ThemedText>
+              {graph.nodes.filter((node) => ['PAYMENT_CLAIM', 'PAYMENT_IDENTITY', 'EVIDENCE_OBSERVATION', 'SOURCE_OBSERVATION', 'CUSTOMER_ASSERTION', 'INTEGRITY_FINDING'].includes(node.type)).slice(0, 8).map((node) => (
+                <Pressable key={node.id} accessibilityRole="button" accessibilityLabel={`Inspect ${node.type.replaceAll('_', ' ')}: ${node.label}`}
+                  onPress={() => setSelected(node)} style={[styles.workChoice, selected?.id === node.id && { borderColor: colors.brand }]}>
+                  <ThemedText variant="bodyStrong">{readableDetail(node.label)}</ThemedText>
+                  {node.status ? <ThemedText variant="small">{node.status.replaceAll('_', ' ')}</ThemedText> : null}
+                </Pressable>
+              ))}
+            </View>
             {selected ? (
               <Card tone="yellow">
                 <ThemedText variant="bodyStrong">Selected record</ThemedText>
@@ -296,4 +311,5 @@ const useStyles = makeStyles((colors) => ({
   workChoice: { gap: spacing.xs, padding: spacing.md, borderWidth: 1, borderColor: colors.line, borderRadius: 14 },
   edge: { gap: 2, borderTopWidth: 1, borderTopColor: colors.line, paddingTop: spacing.xs },
   paymentQr: { alignItems: 'center', gap: spacing.sm, padding: spacing.md, backgroundColor: colors.paper, borderRadius: 12 },
+  keyRecords: { gap: spacing.xs },
 }));

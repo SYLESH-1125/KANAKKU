@@ -44,6 +44,11 @@ function ActivityRow({ row }: { row: FinancialRow }) {
 }
 
 export function FinancialHome() {
+  const token = useSession((state) => state.session)?.token;
+  return <WorkerFinancialHome key={token ?? 'signed-out'} />;
+}
+
+function WorkerFinancialHome() {
   const profile = useProfile();
   const session = useSession((state) => state.session);
   const token = session?.token;

@@ -271,6 +271,7 @@ def test_link_request_is_rate_limited_without_erasing_first_challenge(client, lo
 def test_synthetic_shared_account_cannot_link_a_real_alternate_sender(client, log_in, db):
     headers = log_in(WORKER)
     db.execute("update workers set demo_synthetic=true where phone=%s", (WORKER,))
+    assert client.get("/api/v1/whatsapp/link", headers=headers).json()["demoSynthetic"] is True
     response = client.post("/api/v1/whatsapp/link", json={
         "language": "en", "intendedNumber": "+919811111111",
     }, headers=headers)

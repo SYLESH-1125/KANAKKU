@@ -21,6 +21,12 @@ import { formatMoney, parseMoney } from '@/utils/money';
 export function WorkDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const token = useSession((state) => state.session)?.token;
+  return <WorkerWorkDetailScreen key={`${token ?? 'signed-out'}:${id ?? ''}`} />;
+}
+
+function WorkerWorkDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const token = useSession((state) => state.session)?.token;
   const { language } = useI18n();
   const [work, setWork] = useState<WorkDetail | null>(null);
   const [graph, setGraph] = useState<TrustGraph | null>(null);
@@ -39,10 +45,10 @@ export function WorkDetailScreen() {
       if (useSession.getState().session?.token !== token) return;
       setWork(result);
       setError('');
-      void getTrustGraph(token, id).then((value) => { if (useSession.getState().session?.token === token) setGraph(value); }).catch(() => setGraph(null));
-      void getConfirmationStatus(token, id).then((value) => { if (useSession.getState().session?.token === token) setConfirmation(value); }).catch(() => setConfirmation(null));
+      void getTrustGraph(token, id).then((value) => { if (useSession.getState().session?.token === token) setGraph(value); }).catch(() => { if (useSession.getState().session?.token === token) setGraph(null); });
+      void getConfirmationStatus(token, id).then((value) => { if (useSession.getState().session?.token === token) setConfirmation(value); }).catch(() => { if (useSession.getState().session?.token === token) setConfirmation(null); });
     } catch {
-      setError('Could not load this saved transaction. Try again when connected.');
+      if (useSession.getState().session?.token === token) setError('Could not load this saved transaction. Try again when connected.');
     }
   }, [id, token]);
   useFocusEffect(useCallback(() => { setWork(null); setGraph(null); setLink(''); setConfirmation(null); void refresh(); }, [refresh]));
@@ -65,7 +71,7 @@ export function WorkDetailScreen() {
       });
       setAmount('');
       await refresh();
-    } catch { setError('Payment was not confirmed. Check the balance before retrying.'); }
+    } catch { if (useSession.getState().session?.token === token) setError('Payment was not confirmed. Check the balance before retrying.'); }
     finally { setBusy(false); }
   };
   const acknowledge = async (paymentId?: string, paymentAmount?: number) => {
@@ -74,11 +80,12 @@ export function WorkDetailScreen() {
     try { const result = paymentId
       ? await createPaymentConfirmationLink(token, work.id, paymentId, language)
       : await createConfirmationLink(token, work.id, language);
+      if (useSession.getState().session?.token !== token) return;
       setLink(`${siteUrl()}${result.path}`);
       setLinkScope(paymentId ? `Payment of ${formatMoney(paymentAmount ?? 0)}` : `Complete work worth ${work.work_value_paise == null ? 'an unknown amount' : formatMoney(work.work_value_paise)}`);
       setLinkExpiry(result.expiresAt);
       setError(''); }
-    catch { setError('Could not create the customer link.'); }
+    catch { if (useSession.getState().session?.token === token) setError('Could not create the customer link.'); }
     finally { setBusy(false); }
   };
 

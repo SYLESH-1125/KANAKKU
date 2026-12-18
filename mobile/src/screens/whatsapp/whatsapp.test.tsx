@@ -9,16 +9,19 @@ import { WhatsAppScreen } from '.';
 jest.useFakeTimers();
 jest.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
+  useRouter: () => ({ push: jest.fn() }),
 }));
 jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 64 }));
 
 type Call = { path: string; method: string; body: unknown };
 let calls: Call[] = [];
 let linked = false;
+let demoSynthetic = false;
 
 beforeEach(() => {
   calls = [];
   linked = false;
+  demoSynthetic = false;
   process.env.EXPO_PUBLIC_API_URL = 'http://server.test';
   useSession.setState({ session: { token: 't', workerId: 'w', phone: '+919876543210' } });
   Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
@@ -30,7 +33,7 @@ beforeEach(() => {
     const body =
       method === 'POST'
         ? { code: '482913', expiresInSeconds: 600, number: '919000000000', intendedNumberMasked: '+91••••••3210' }
-        : { available: true, linked, number: '919000000000',
+        : { available: true, linked, demoSynthetic, number: '919000000000',
             linkedNumberMasked: linked ? '+91••••••3210' : null, pendingNumberMasked: null, expiresAt: null };
     return { ok: true, status: method === 'DELETE' ? 204 : 200, json: async () => body };
   }) as unknown as typeof fetch;
@@ -69,6 +72,16 @@ test('an alternate number is sent to the backend and shown only masked', async (
     language: 'ta', intendedNumber: '+919811111111', replaceExisting: false,
   });
   expect(await screen.findByText(/Waiting for your WhatsApp message/)).toBeOnTheScreen();
+});
+
+test('shared demo explains private account requirement before any linking request', async () => {
+  demoSynthetic = true;
+  await open();
+  expect(await screen.findByText('Private account needed')).toBeOnTheScreen();
+  expect(screen.getByText(/A real WhatsApp number cannot be connected/)).toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Get linking code' })).not.toBeOnTheScreen();
+  expect(screen.getByRole('button', { name: 'Use a private account' })).toBeOnTheScreen();
+  expect(calls.some(({ method }) => method === 'POST')).toBe(false);
 });
 
 test('linking status refreshes automatically while the code is waiting', async () => {

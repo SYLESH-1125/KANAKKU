@@ -6,6 +6,8 @@ export type WhatsAppState = {
   /** False when the server has no WhatsApp number set up. */
   available: boolean;
   linked: boolean;
+  /** Shared synthetic accounts cannot claim ownership of a real alternate sender. */
+  demoSynthetic: boolean;
   /** The KANAKKU WhatsApp number, digits only. */
   number: string;
   linkedNumberMasked: string | null;
