@@ -30,6 +30,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.supabase = SupabasePhone(settings)
         threading.Thread(target=load_reader, daemon=True).start()
         app.state.stage2_stop = threading.Event()
+        app.state.whatsapp_stop = threading.Event()
+        whatsapp_thread = None
+        if settings.whatsapp_ready:
+            whatsapp_thread = threading.Thread(
+                target=whatsapp.recover_inbound, args=(app, app.state.whatsapp_stop),
+                name="kanakku-whatsapp-inbound", daemon=True,
+            )
+            whatsapp_thread.start()
         stage2_thread = None
         if settings.enable_stage2_worker:
             stage2_thread = threading.Thread(
@@ -41,6 +49,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             yield
         finally:
             app.state.stage2_stop.set()
+            app.state.whatsapp_stop.set()
+            if whatsapp_thread:
+                whatsapp_thread.join(timeout=3)
             if stage2_thread:
                 stage2_thread.join(timeout=3)
 

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.api.whatsapp import process_inbound
 from app.schemas.receipt import ReceiptReading
 from app.services import whatsapp
 from app.services.whatsapp_client import MediaProblem
@@ -129,6 +130,21 @@ def test_a_delivery_not_signed_by_meta_is_refused(client, meta):
 
 def test_an_unlinked_number_is_told_how_to_link(client, meta):
     text(client, "500 blouse")
+    assert "not linked" in meta.last_text()
+
+
+def test_failed_acknowledged_message_is_retryable_after_restart(client, meta, db, monkeypatch):
+    original = whatsapp.handle
+    def broken(*args, **kwargs):
+        raise RuntimeError("synthetic worker interruption")
+    monkeypatch.setattr(whatsapp, "handle", broken)
+    assert text(client, "hi").status_code == 200
+    row = db.execute("select id,processing_status,payload from whatsapp_messages").fetchone()
+    assert row[1] == "FAILED" and row[2] is not None
+    monkeypatch.setattr(whatsapp, "handle", original)
+    db.execute("update whatsapp_messages set next_attempt_at=now() where id=%s", (row[0],))
+    assert process_inbound(client.app, row[0]) is True
+    assert db.execute("select processing_status,payload from whatsapp_messages where id=%s", (row[0],)).fetchone() == ("DONE", None)
     assert "not linked" in meta.last_text()
 
 

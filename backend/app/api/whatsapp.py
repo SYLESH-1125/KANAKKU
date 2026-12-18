@@ -81,8 +81,7 @@ def verify_webhook(
 
 @router.post("/webhook")
 async def receive(request: Request, background: BackgroundTasks, settings: AppSettings) -> Response:
-    """Meta delivers messages here. The reply is sent at once, and each message is handled after
-    it, so that Meta does not wait and deliver it again."""
+    """Validate and durably queue signed messages before acknowledging Meta."""
     if not settings.whatsapp_ready:
         raise Problem(404, "NOT_FOUND", "WhatsApp is not set up on this server.")
     body = await request.body()
@@ -103,29 +102,62 @@ async def receive(request: Request, background: BackgroundTasks, settings: AppSe
     ]
     with request.app.state.pool.connection() as connection:
         connection.autocommit = True
-        new = [one for one in messages if whatsapp.first_time(connection, str(one["id"]))]
-        connection.autocommit = False
-    for message in new:
-        background.add_task(_handle, request.app, message)
+        try:
+            new = [str(one["id"])[:200] for one in messages if whatsapp.enqueue_inbound(connection, one)]
+        finally:
+            connection.autocommit = False
+    for message_id in new:
+        background.add_task(process_inbound, request.app, message_id)
     return Response(status_code=200)
 
 
-def _handle(app: FastAPI, message: dict) -> None:
+def process_inbound(app: FastAPI, message_id: str) -> bool:
+    """Complete one message and its marker atomically; failed rows can be retried."""
     settings = app.state.settings
     try:
-        with app.state.pool.connection() as connection:
-            connection.autocommit = True
-            try:
-                whatsapp.handle(
-                    connection,
-                    app.state.whatsapp,
-                    settings.secret_key,
-                    settings.files_dir,
-                    message,
-                    datetime.now(INDIA).date(),
-                    settings,
-                )
-            finally:
-                connection.autocommit = False
+        with app.state.pool.connection() as connection, connection.transaction():
+            row = connection.execute(
+                """select payload from whatsapp_messages where id=%s
+                       and processing_status in ('PENDING','FAILED')
+                       and next_attempt_at <= now() for update skip locked""", (message_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            whatsapp.handle(
+                connection,
+                app.state.whatsapp,
+                settings.secret_key,
+                settings.files_dir,
+                row[0],
+                datetime.now(INDIA).date(),
+                settings,
+            )
+            connection.execute("""update whatsapp_messages set processing_status='DONE',
+                    payload=null, attempts=attempts+1, locked_at=null, last_error_code=null
+                    where id=%s""", (message_id,))
+        return True
     except Exception:
-        log.exception("WhatsApp message not handled")
+        log.exception("WhatsApp inbound processing failed")
+        with app.state.pool.connection() as connection:
+            connection.execute("""update whatsapp_messages set processing_status='FAILED',
+                attempts=attempts+1, next_attempt_at=now()+interval '15 seconds',
+                last_error_code='PROCESSING_FAILED' where id=%s and processing_status<>'DONE'""",
+                (message_id,))
+        return False
+
+
+def recover_inbound(app: FastAPI, stop) -> None:
+    """Drain previously acknowledged rows after a process restart."""
+    while not stop.is_set():
+        if app.state.settings.whatsapp_ready:
+            try:
+                with app.state.pool.connection() as connection:
+                    ids = [row[0] for row in connection.execute(
+                        """select id from whatsapp_messages where processing_status in ('PENDING','FAILED')
+                           and next_attempt_at <= now() order by received_at limit 10"""
+                    ).fetchall()]
+                for message_id in ids:
+                    process_inbound(app, message_id)
+            except Exception:
+                log.exception("WhatsApp inbound recovery failed")
+        stop.wait(5)

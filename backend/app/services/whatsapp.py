@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg import Connection
 from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
 
 from app.core.config import Settings
 from app.core.errors import Problem
@@ -177,6 +178,16 @@ def first_time(connection: Connection, message_id: str) -> bool:
         ).rowcount
         == 1
     )
+
+
+def enqueue_inbound(connection: Connection, message: dict) -> bool:
+    """Store a validated message before webhook ACK; an old failed row remains retryable."""
+    message_id = str(message["id"])[:200]
+    return connection.execute(
+        """insert into whatsapp_messages(id,payload,processing_status,next_attempt_at)
+           values (%s,%s,'PENDING',now()) on conflict(id) do nothing""",
+        (message_id, Jsonb(message)),
+    ).rowcount == 1
 
 
 @dataclass

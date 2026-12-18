@@ -1,5 +1,5 @@
 from pathlib import Path as FilePath
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, File, Form, Path, UploadFile
@@ -29,7 +29,7 @@ from app.schemas.stage1 import (
     WorkCaptureResult,
     WorkPaymentCreate,
 )
-from app.services import stage1, stage1_confirmations, stage1_imports
+from app.services import financial_history, stage1, stage1_confirmations, stage1_imports
 from app.services.ai_interpretation import interpret_text
 from app.services.local_asr import MAX_AUDIO_BYTES, transcribe_audio
 from app.services.service_matching import match_service
@@ -205,6 +205,19 @@ async def import_csv(
 @router.get("/receivables", response_model=list[ReceivableView])
 def get_receivables(db: Db, worker: Worker) -> list[ReceivableView]:
     return stage1.list_receivables(db, worker)
+
+
+@router.get("/history")
+def get_history(db: Db, worker: Worker) -> list[dict[str, Any]]:
+    return financial_history.list_history(db, worker)
+
+
+@router.get("/work-events/{work_id}/detail")
+def get_work_detail(work_id: UUID, db: Db, worker: Worker) -> dict[str, Any]:
+    result = financial_history.work_detail(db, worker, work_id)
+    if result is None:
+        raise Problem(404, "WORK_NOT_FOUND", "Work record not found.")
+    return result
 
 
 @router.post("/work-events/{work_id}/payments", response_model=WorkCaptureResult, status_code=201)

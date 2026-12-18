@@ -16,6 +16,20 @@ def test_tailor_split_receipt_extracts_roles_without_inventing_due_date():
     assert "due_date" in candidate.unresolved_fields
 
 
+def test_nila_mixed_language_split_and_future_balance():
+    candidate = interpret_financial_text(
+        "Nila dress alteration-ku 1000 rupees. 400 cash kuduthanga, "
+        "200 GPay pannanga, balance 400 innum varala."
+    )
+    assert candidate.customer_name == "Nila"
+    assert candidate.agreed_amount_paise == 100_000
+    assert [(p.amount_paise, p.payment_method) for p in candidate.payments] == [
+        (40_000, "CASH"), (20_000, "UPI"),
+    ]
+    assert all(p.status == "REPORTED_RECEIVED" for p in candidate.payments)
+    assert candidate.agreed_amount_paise - sum(p.amount_paise for p in candidate.payments) == 40_000
+
+
 def test_written_english_money_numbers_are_extracted():
     candidate = interpret_financial_text("Blouse work total fifteen hundred rupees, received five hundred cash")
     assert candidate.agreed_amount_paise == 150_000

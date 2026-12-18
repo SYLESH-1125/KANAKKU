@@ -93,6 +93,23 @@ def test_work_split_payment_settlement_and_customer_acknowledgment(client, log_i
     assert later.json()["workEventId"] == str(work_id)
     assert later.json()["outstandingPaise"] == 0
 
+    history = client.get("/api/v1/stage1/history", headers=headers)
+    assert history.status_code == 200, history.text
+    assert len(history.json()) == 1
+    work = history.json()[0]
+    assert (work["work_value_paise"], work["received_paise"], work["pending_paise"]) == (
+        150000, 150000, 0,
+    )
+    assert work["counterparty"] == "Lakshmi"
+    detail = client.get(f"/api/v1/stage1/work-events/{work_id}/detail", headers=headers)
+    assert detail.status_code == 200, detail.text
+    assert sorted(payment["allocated_paise"] for payment in detail.json()["payments"]) == [
+        40000, 50000, 60000,
+    ]
+    other_worker = log_in("+919876543212")
+    assert client.get(f"/api/v1/stage1/work-events/{work_id}/detail", headers=other_worker).status_code == 404
+    assert client.get("/api/v1/stage1/history", headers=other_worker).json() == []
+
     link = client.post(
         f"/api/v1/stage1/work-events/{work_id}/confirmation-links",
         json={"language": "en"},
