@@ -37,3 +37,22 @@ def test_longitudinal_seasonality_and_occupation_metrics():
     assert data['overview']['platform_deductions_paise'] == 22 * 8000
     assert data['occupation_insights']['TAILORING']['average_order_value_paise'] > 0
     assert data['stability']['recorded_month_count'] == 22
+
+
+def test_financial_class_and_allocation_identity_control_receipts():
+    row = {'id': 'work', 'kind': 'WORK', 'status': 'COMPLETED', 'occupation': 'DELIVERY',
+           'activity_date': '2026-10-01', 'work_value_paise': 10000,
+           'received_paise': 10000, 'pending_paise': 0}
+    def payment(allocation_id, financial_class, claim_kind='RECEIPT', paid_at='2026-10-02'):
+        return {'allocation_id': allocation_id, 'id': allocation_id, 'financial_class': financial_class,
+                'claim_kind': claim_kind, 'status': 'REPORTED_RECEIVED', 'paid_at': paid_at,
+                'method': 'UPI', 'allocated_paise': 1000}
+    payments = {'work': [payment('income', 'WORK_INCOME'), payment('income', 'WORK_INCOME'),
+                         payment('loan', 'LOAN_RECEIVED'), payment('transfer', 'PERSONAL_TRANSFER'),
+                         payment('gross', 'WORK_INCOME', 'PLATFORM_GROSS'),
+                         payment('refund', 'WORK_INCOME', 'REFUND'),
+                         payment('undated', 'WORK_INCOME', paid_at=None)]}
+    data = analyze([row], {'schema_version': 2}, date(2026, 10, 1), date(2026, 10, 31), payments)
+    assert data['overview']['received_paise'] == 1000
+    assert data['payment_methods'] == {'UPI': 1000}
+    assert any('lack payment dates' in line for line in data['missing_information'])

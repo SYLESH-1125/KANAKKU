@@ -43,14 +43,20 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
     # because transfers, loans and repayments are not earned income.
     receipt_rows = []
     payment_allocations = set()
+    undated_receipts = 0
     for r in work:
         for p in payments.get(r['id'], []):
             d = _day(p.get('paid_at'))
-            allocation_key = (r['id'], p['id'])
+            allocation_key = p.get('allocation_id') or (r['id'], p['id'], p.get('allocated_paise'))
             if allocation_key in payment_allocations:
                 continue
             payment_allocations.add(allocation_key)
-            if p.get('status') == 'REPORTED_RECEIVED' and d and start <= d <= end:
+            eligible = (p.get('status') == 'REPORTED_RECEIVED'
+                        and p.get('financial_class', 'WORK_INCOME') in ('WORK_INCOME', 'OTHER_INCOME')
+                        and p.get('claim_kind', 'RECEIPT') not in ('PLATFORM_GROSS', 'DEDUCTION', 'REFUND'))
+            if eligible and not d:
+                undated_receipts += 1
+            if eligible and d and start <= d <= end:
                 receipt_rows.append({'work_id': r['id'], 'date': d.isoformat(),
                                      'amount_paise': int(p.get('allocated_paise') or 0),
                                      'method': p.get('method') or 'UNKNOWN', 'payment_id': p['id']})
@@ -107,6 +113,7 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
     if any(r.get('work_value_paise') is None for r in selected_work): missing.append('Some work values are unknown.')
     if any(not r.get('activity_date') for r in rows): missing.append('Some records lack an activity date and are excluded from period totals.')
     if not payments: missing.append('Payment dates are unavailable; receipt timing uses work dates.')
+    if undated_receipts: missing.append(f'{undated_receipts} received payment allocations lack payment dates and are excluded from period receipts.')
     identity = {'established_canonical_receipts_paise': profile.get('established_canonical_receipts_paise', 0),
                 'unresolved_payment_identity_count': profile.get('unresolved_payment_identity_count', 0),
                 'limitations': profile.get('limitations', []), 'schema_version': profile.get('schema_version')}
@@ -231,8 +238,17 @@ def occupation_insights(work: list[dict], selected: list[dict], receipts: list[d
 def snapshot(connection: Connection, worker: UUID, start: date, end: date) -> dict:
     rows = financial_history.list_history(connection, worker)
     profile = stage2.financial_profile_snapshot(connection, worker)
-    detail = {r['id']: financial_history.work_detail(connection, worker, UUID(r['id']))['payments']
-              for r in rows if r['kind'] == 'WORK' and r.get('status') != 'CANCELLED'}
+    detail = defaultdict(list)
+    for p in connection.execute(
+        """select a.id,a.work_event_id,p.id,p.allocated_paise,p.payment_method,p.claim_kind,
+                  p.financial_class,p.reported_status,p.paid_at
+           from allocation_claims a join payment_claims p
+             on p.worker_id=a.worker_id and p.id=a.payment_claim_id
+           where a.worker_id=%s""", (worker,)).fetchall():
+        detail[str(p[1])].append({'allocation_id': str(p[0]), 'id': str(p[2]),
+                                  'allocated_paise': int(p[3]), 'method': p[4],
+                                  'claim_kind': p[5], 'financial_class': p[6],
+                                  'status': p[7], 'paid_at': p[8].isoformat() if p[8] else None})
     result = analyze(rows, profile, start, end, detail)
     due = {str(r[0]): r[1] for r in connection.execute(
         'select id,due_date from work_events where worker_id=%s and due_date is not null',
