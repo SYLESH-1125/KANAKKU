@@ -74,7 +74,7 @@ def build_report(data: dict, *, sections: list[str] | None = None,
                                         money(c.get('pending_paise')),
                                         str(c.get('due_date') or 'No due date')]
                                        for c in data.get('collections', [])]
-    content['evidence_summary'] = [['Canonical receipts, all time', money(reconciliation.get('established_canonical_receipts_paise'))],
+    content['evidence_summary'] = [['Linked payment identities, all time', money(reconciliation.get('established_canonical_receipts_paise'))],
                                    ['Unresolved payment identities', str(reconciliation.get('unresolved_payment_identity_count', 0))]]
     content['unresolved_findings'] = [['Pending discrepancies', str(readiness.get('pending_discrepancies', 0))]]
     household = readiness.get('household_assessment') if include_household and readiness.get('household_authorized') else None
@@ -90,6 +90,7 @@ def build_report(data: dict, *, sections: list[str] | None = None,
             'limitations': list(dict.fromkeys([*data.get('missing_information', []),
                                                *reconciliation.get('limitations', [])])),
             'definitions': ['Work performed is accrued value, not money received.',
+                            'A linked payment identity is not independent verification of funds.',
                             'Business cash flow is recorded receipts minus recorded business expenses.',
                             'Missing periods are unrecorded, not zero income.'],
             'privacy': 'Customer contact details, messages, transcripts and receipt images are excluded.',
