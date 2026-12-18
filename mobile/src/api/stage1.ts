@@ -167,23 +167,27 @@ export const getOccupationTemplates = (token: string) =>
 export const getIncomeStreams = (token: string) =>
   request<IncomeStream[]>('/stage1/income-streams', { token });
 
-export async function transcribeVoice(token: string, uri: string): Promise<TranscriptResponse> {
+export async function transcribeVoice(token: string, uri: string, signal?: AbortSignal, requestId?: string): Promise<TranscriptResponse> {
   const form = new FormData();
   form.append('file', { uri, name: 'kanakku-recording.m4a', type: 'audio/mp4' } as unknown as Blob);
   const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) controller.abort();
   const timer = setTimeout(() => controller.abort(), 150_000);
   let response: Response;
   try {
     response = await fetch(`${apiBaseUrl()}/stage1/voice/transcribe`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${token}`, ...(requestId ? { 'X-Voice-Request-ID': requestId } : {}) },
       body: form,
       signal: controller.signal,
     });
   } catch {
-    throw new Error('VOICE_UPLOAD_FAILED');
+    throw new Error(signal?.aborted ? 'REQUEST_CANCELLED' : 'VOICE_UPLOAD_FAILED');
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new Error(typeof body?.error?.code === 'string' ? body.error.code : 'VOICE_TRANSCRIPTION_FAILED');
@@ -194,12 +198,16 @@ export const interpretCaptureText = (
   token: string,
   text: string,
   language: 'ta' | 'hi' | 'en',
-  incomeStreamId: string
+  incomeStreamId: string,
+  signal?: AbortSignal,
+  requestId?: string,
 ) => request<InterpretTextResponse>('/stage1/interpret/text', {
   method: 'POST',
   token,
   json: { text, language, incomeStreamId },
   timeoutMs: 90_000,
+  signal,
+  requestId,
 });
 
 export const createIncomeStream = (token: string, occupationCode: string, label: string) =>

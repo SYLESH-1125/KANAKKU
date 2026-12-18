@@ -2,9 +2,9 @@ import logging
 import time
 from pathlib import Path as FilePath
 from typing import Annotated, Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, File, Form, Path, UploadFile
+from fastapi import APIRouter, File, Form, Header, Path, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 from app.api.deps import AppSettings, Db, Worker
@@ -36,7 +36,7 @@ from app.services.ai_interpretation import interpret_text
 from app.services.local_asr import MAX_AUDIO_BYTES, transcribe_audio
 from app.services.service_matching import match_service
 
-_voice_log = logging.getLogger("kanakku.voice")
+_voice_log = logging.getLogger("uvicorn.error")
 
 router = APIRouter(prefix="/stage1", tags=["Stage 1 capture"])
 StreamId = Annotated[UUID, Path()]
@@ -91,7 +91,8 @@ def save_movement(body: MovementCaptureCreate, db: Db, worker: Worker) -> Simple
 
 @router.post("/interpret/text", response_model=InterpretTextResponse)
 async def interpret_text_candidate(
-    body: InterpretTextRequest, db: Db, worker: Worker, settings: AppSettings
+    body: InterpretTextRequest, db: Db, worker: Worker, settings: AppSettings,
+    request_id: Annotated[UUID | None, Header(alias="X-Voice-Request-ID")] = None,
 ) -> InterpretTextResponse:
     if body.income_stream_id is not None and db.execute(
         "select 1 from income_streams where worker_id = %s and id = %s and archived_at is null",
@@ -99,11 +100,12 @@ async def interpret_text_candidate(
     ).fetchone() is None:
         raise Problem(404, "STREAM_NOT_FOUND", "Income stream not found.")
     started = time.perf_counter()
-    candidate, provider, fallback, raw_model_candidate, validation_issues, model_used = await interpret_text(body.text, settings)
+    correlation = str(request_id or uuid4())
+    candidate, provider, fallback, raw_model_candidate, validation_issues, model_used = await interpret_text(body.text, settings, request_id=correlation)
     if settings.is_development:
         _voice_log.info(
-            "interpretation_complete provider=%s model=%s fallback=%s issues=%d latency_ms=%d",
-            provider, model_used or "none", fallback or "none", len(validation_issues),
+            "[VOICE][%s] interpretation_complete provider=%s model=%s fallback=%s issues=%d latency_ms=%d",
+            correlation, provider, model_used or "none", fallback or "none", len(validation_issues),
             round((time.perf_counter() - started) * 1000),
         )
     candidate.service_id = None
@@ -127,7 +129,18 @@ async def interpret_text_candidate(
             candidate.unresolved_fields.append("service")
     elif body.income_stream_id is not None and "service" not in candidate.unresolved_fields:
         candidate.unresolved_fields.append("service")
-    safe_intents = {"record_work", "record_work_and_payment", "record_receivable", "record_advance"}
+    safe_intents = {"record_work", "record_work_and_payment"}
+    complete_work = (
+        candidate.agreed_amount_paise is not None
+        and bool(candidate.customer_name)
+        and bool(candidate.work_description)
+        and not (set(candidate.unresolved_fields) & {"intent", "agreed_amount", "customer", "service", "payment"})
+        and all(payment.status in {"REPORTED_RECEIVED", "PENDING"} for payment in candidate.payments)
+    )
+    if settings.is_development:
+        _voice_log.info("[VALIDATION][%s] draft_ready safe=%s issues=%d total_ms=%d", correlation,
+                        candidate.intent in safe_intents and complete_work and not validation_issues and not candidate.conflicting_fields,
+                        len(validation_issues), round((time.perf_counter() - started) * 1000))
     return InterpretTextResponse(
         candidate=candidate,
         raw_model_candidate=raw_model_candidate,
@@ -135,6 +148,7 @@ async def interpret_text_candidate(
         model_used=model_used,
         safe_for_work_capture=(
             candidate.intent in safe_intents
+            and complete_work
             and not validation_issues
             and not candidate.conflicting_fields
         ),
@@ -145,8 +159,11 @@ async def interpret_text_candidate(
 
 @router.post("/voice/transcribe", response_model=TranscriptResponse, max_body_size=MAX_AUDIO_BYTES)
 async def transcribe_voice(
-    settings: AppSettings, worker: Worker, file: Annotated[UploadFile, File()]
+    settings: AppSettings, worker: Worker, file: Annotated[UploadFile, File()],
+    request_id: Annotated[UUID | None, Header(alias="X-Voice-Request-ID")] = None,
 ) -> TranscriptResponse:
+    correlation = str(request_id or uuid4())
+    started = time.perf_counter()
     chunks: list[bytes] = []
     size = 0
     try:
@@ -155,12 +172,14 @@ async def transcribe_voice(
             if size > MAX_AUDIO_BYTES:
                 raise Problem(413, "AUDIO_TOO_LARGE", "Audio must be smaller than 20 MB.")
             chunks.append(chunk)
-        started = time.perf_counter()
-        result = await transcribe_audio(b"".join(chunks), FilePath(file.filename or "audio").name, settings)
+        if settings.is_development:
+            _voice_log.info("[VOICE][%s] upload_received bytes=%d duration_ms=%d", correlation, size,
+                            round((time.perf_counter() - started) * 1000))
+        result = await transcribe_audio(b"".join(chunks), FilePath(file.filename or "audio").name, settings, correlation)
         if settings.is_development:
             _voice_log.info(
-                "transcription_complete provider=%s model=%s duration_s=%s bytes=%d latency_ms=%d",
-                result["provider"], result["model"], result["durationSeconds"], size,
+                "[VOICE][%s] transcription_complete provider=%s model=%s duration_s=%s bytes=%d latency_ms=%d",
+                correlation, result["provider"], result["model"], result["durationSeconds"], size,
                 round((time.perf_counter() - started) * 1000),
             )
         return TranscriptResponse.model_validate(result)

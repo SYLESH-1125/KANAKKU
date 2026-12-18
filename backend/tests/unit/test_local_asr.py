@@ -28,7 +28,7 @@ def test_temporary_audio_is_removed_after_inference_failure(tmp_path: Path, monk
     settings = Settings(_env_file=None, files_dir=tmp_path)
     observed: list[Path] = []
 
-    def fail(path, _settings):
+    def fail(path, _settings, _request_id):
         observed.append(path)
         raise Problem(503, "ASR_UNAVAILABLE", "Unavailable")
 

@@ -18,11 +18,16 @@ type Options = {
   /** Sent as it is. */
   bytes?: Uint8Array<ArrayBuffer>;
   timeoutMs?: number;
+  signal?: AbortSignal;
+  requestId?: string;
 };
 
 async function send(path: string, options: Options): Promise<Response> {
-  const { method = 'GET', token, json, bytes, timeoutMs = 20_000 } = options;
+  const { method = 'GET', token, json, bytes, timeoutMs = 20_000, signal, requestId } = options;
   const timer = new AbortController();
+  const abort = () => timer.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) timer.abort();
   const timeout = setTimeout(() => timer.abort(), timeoutMs);
   let response: Response;
   try {
@@ -32,14 +37,16 @@ async function send(path: string, options: Options): Promise<Response> {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(json !== undefined ? { 'Content-Type': 'application/json' } : {}),
         ...(bytes ? { 'Content-Type': 'application/octet-stream' } : {}),
+        ...(requestId ? { 'X-Voice-Request-ID': requestId } : {}),
       },
       body: json !== undefined ? JSON.stringify(json) : bytes,
       signal: timer.signal,
     });
   } catch {
-    throw new ApiError(timer.signal.aborted ? 'NETWORK_TIMEOUT' : 'BACKEND_UNREACHABLE');
+    throw new ApiError(signal?.aborted ? 'REQUEST_CANCELLED' : timer.signal.aborted ? 'NETWORK_TIMEOUT' : 'BACKEND_UNREACHABLE');
   } finally {
     clearTimeout(timeout);
+    signal?.removeEventListener('abort', abort);
   }
   if (response.ok) return response;
   const body = await response.json().catch(() => null);

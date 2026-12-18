@@ -62,7 +62,7 @@ def create_app() -> FastAPI:
     add_error_handlers(app)
     app.add_middleware(CORSMiddleware, allow_origins=get_settings().browser_origins,
                        allow_credentials=False, allow_methods=["GET", "POST", "PUT", "DELETE"],
-                       allow_headers=["Authorization", "Content-Type"])
+                       allow_headers=["Authorization", "Content-Type", "X-Voice-Request-ID"])
     hide_links_in_access_log()
     api = APIRouter(prefix="/api/v1")
     api.include_router(health.router)

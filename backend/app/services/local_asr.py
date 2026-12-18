@@ -1,10 +1,13 @@
 """Lazy, single-instance local Whisper transcription with bounded audio inputs."""
 
 import asyncio
+import logging
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
+from uuid import uuid4
 
 from app.core.config import Settings
 from app.core.errors import Problem
@@ -16,6 +19,7 @@ _MODEL = None
 _MODEL_KEY: tuple[str, str, str] | None = None
 _MODEL_LOCK = threading.Lock()
 _INFERENCE_LOCK = threading.Semaphore(1)
+_log = logging.getLogger("uvicorn.error")
 
 
 def _has_audio_signature(data: bytes) -> bool:
@@ -24,11 +28,14 @@ def _has_audio_signature(data: bytes) -> bool:
     ) or data[4:8] == b"ftyp"
 
 
-def _model(settings: Settings):
+def _model(settings: Settings, request_id: str | None = None):
     global _MODEL, _MODEL_KEY
     key = (settings.asr_model, settings.asr_device, settings.asr_compute_type)
     with _MODEL_LOCK:
         if _MODEL is None or _MODEL_KEY != key:
+            started = time.perf_counter()
+            if settings.is_development:
+                _log.info("[ASR][%s] model_initialization_started", request_id or "local")
             try:
                 from faster_whisper import WhisperModel
                 from faster_whisper.utils import download_model
@@ -53,19 +60,34 @@ def _model(settings: Settings):
             except Exception:  # noqa: BLE001 - inference runtimes expose backend-specific failures
                 raise Problem(503, "ASR_UNAVAILABLE", "Local speech recognition is unavailable; enter the details manually.") from None
             _MODEL_KEY = key
+            if settings.is_development:
+                _log.info("[ASR][%s] model_ready cached=true cold=true duration_ms=%d", request_id or "local", round((time.perf_counter() - started) * 1000))
+        elif settings.is_development:
+            _log.info("[ASR][%s] model_ready cached=true cold=false", request_id or "local")
         return _MODEL
 
 
-def _transcribe_file(path: Path, settings: Settings) -> dict:
+def _transcribe_file(path: Path, settings: Settings, request_id: str | None = None) -> dict:
     if not settings.enable_local_asr:
         raise Problem(503, "ASR_DISABLED", "Local speech recognition is turned off.")
     if settings.asr_provider != "faster_whisper":
         raise Problem(503, "ASR_PROVIDER_UNSUPPORTED", "The configured speech provider is unavailable.")
     with _INFERENCE_LOCK:
-        model = _model(settings)
         try:
+            from faster_whisper.audio import decode_audio
+
+            decode_started = time.perf_counter()
+            audio = decode_audio(str(path), sampling_rate=16000)
+            if settings.is_development:
+                _log.info("[AUDIO][%s] decode_completed duration_ms=%d", request_id or "local", round((time.perf_counter() - decode_started) * 1000))
+            if len(audio) / 16000 > MAX_AUDIO_SECONDS:
+                raise Problem(413, "AUDIO_TOO_LONG", "Record an audio clip of two minutes or less.")
+            model = _model(settings, request_id)
+            inference_started = time.perf_counter()
+            if settings.is_development:
+                _log.info("[ASR][%s] transcription_started", request_id or "local")
             segments, info = model.transcribe(
-                str(path),
+                audio,
                 task="transcribe",
                 language=None,
                 beam_size=5,
@@ -76,6 +98,8 @@ def _transcribe_file(path: Path, settings: Settings) -> dict:
             if info.duration > MAX_AUDIO_SECONDS:
                 raise Problem(413, "AUDIO_TOO_LONG", "Record an audio clip of two minutes or less.")
             transcript = " ".join(segment.text.strip() for segment in segments).strip()
+            if settings.is_development:
+                _log.info("[ASR][%s] transcription_completed duration_ms=%d", request_id or "local", round((time.perf_counter() - inference_started) * 1000))
         except Problem:
             raise
         except Exception:  # noqa: BLE001 - decoder and model errors need a manual-entry fallback
@@ -92,7 +116,7 @@ def _transcribe_file(path: Path, settings: Settings) -> dict:
         }
 
 
-async def transcribe_audio(data: bytes, filename: str, settings: Settings) -> dict:
+async def transcribe_audio(data: bytes, filename: str, settings: Settings, request_id: str | None = None) -> dict:
     suffix = Path(filename).suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS or not _has_audio_signature(data):
         raise Problem(422, "INVALID_AUDIO", "Upload a supported audio recording.")
@@ -107,7 +131,7 @@ async def transcribe_audio(data: bytes, filename: str, settings: Settings) -> di
             path = Path(handle.name)
             handle.write(data)
         assert path is not None
-        return await asyncio.to_thread(_transcribe_file, path, settings)
+        return await asyncio.to_thread(_transcribe_file, path, settings, request_id or str(uuid4()))
     finally:
         if path is not None:
             path.unlink(missing_ok=True)
