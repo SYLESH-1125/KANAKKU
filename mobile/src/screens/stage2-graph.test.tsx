@@ -56,6 +56,7 @@ test('loads persisted worker graph and displays the selected node relationships'
   await waitFor(() => expect(view.getByText('Saved record map · version 1')).toBeOnTheScreen());
   expect(view.getByText('This worker-reported payment is allocated to the work record.')).toBeOnTheScreen();
   expect(view.getByText('Worker reported 900 INR via CASH')).toBeOnTheScreen();
+  await userEvent.setup().press(view.getByRole('button', { name: 'Choose transaction' }));
   await userEvent.setup().press(view.getByRole('button', { name: 'pending' }));
   expect(view.getByText(/pending ₹600/)).toBeOnTheScreen();
   await userEvent.setup().press(view.getByRole('button', { name: /PAYMENT CLAIM Reported payment/ }));

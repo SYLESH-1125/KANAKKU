@@ -16,6 +16,7 @@ import { makeStyles, spacing, useColors } from '@/theme';
 import { TrustGraphCanvas } from './trust-graph-canvas';
 
 const money = (paise: number | null | undefined) => paise == null ? 'Unknown' : `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const readableDetail = (value: string) => value.replace(/(\d+) paise/g, (_, amount: string) => money(Number(amount)));
 
 export function TrustGraphScreen() {
   const { workId: requestedWorkId } = useLocalSearchParams<{ workId?: string }>();
@@ -35,6 +36,7 @@ export function TrustGraphScreen() {
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'settled' | 'unknown'>('all');
   const [matchReason, setMatchReason] = useState('');
   const [paymentLink, setPaymentLink] = useState<{ paymentId: string; url: string } | null>(null);
+  const [showWorkPicker, setShowWorkPicker] = useState(false);
 
   const loadGraph = useCallback(async (id: string) => {
     if (!token || !id) return;
@@ -152,6 +154,7 @@ export function TrustGraphScreen() {
     if (statusFilter === 'unknown' && work.outstanding_paise !== null) return false;
     return true;
   });
+  const currentWork = works.find((work) => work.work_event_id === workId);
 
   return (
     <StackScreen>
@@ -166,7 +169,12 @@ export function TrustGraphScreen() {
           <Button variant="secondary" title="My income" onPress={() => void changeScope('worker')} />
           <Button variant="secondary" title="Household" onPress={() => void changeScope('household')} />
         </View>
-        {scope === 'transaction' ? <View style={styles.works}>
+        {scope === 'transaction' && currentWork ? <Pressable accessibilityRole="button" accessibilityLabel="Choose transaction"
+          onPress={() => setShowWorkPicker((value) => !value)} style={styles.workChoice}>
+          <ThemedText variant="bodyStrong">{currentWork.occupation ?? 'Work'} · {money(currentWork.reported_received_paise)} received</ThemedText>
+          <ThemedText variant="small">{money(currentWork.outstanding_paise)} still due · {currentWork.work_date ?? 'date unknown'} · {showWorkPicker ? 'Hide work list' : 'Choose another work record'}</ThemedText>
+        </Pressable> : null}
+        {scope === 'transaction' && showWorkPicker ? <View style={styles.works}>
           <TextInput accessibilityLabel="Search financial history" placeholder="Search work or occupation" value={search} onChangeText={setSearch} style={styles.filter} />
           <View style={styles.scopes}>
             <TextInput accessibilityLabel="Filter occupation" placeholder="Occupation" value={occupationFilter} onChangeText={setOccupationFilter} style={styles.filterShort} />
@@ -184,7 +192,7 @@ export function TrustGraphScreen() {
               key={work.work_event_id}
               accessibilityRole="button"
               accessibilityState={{ selected: work.work_event_id === workId }}
-              onPress={() => { setWorkId(work.work_event_id); void loadGraph(work.work_event_id); }}
+              onPress={() => { setWorkId(work.work_event_id); setShowWorkPicker(false); void loadGraph(work.work_event_id); }}
               style={[styles.workChoice, work.work_event_id === workId && { borderColor: colors.brand, backgroundColor: colors.lime }]}
             >
               <ThemedText variant="bodyStrong">{work.occupation ?? 'Work'} · {money(work.reported_received_paise)} received</ThemedText>
@@ -203,7 +211,7 @@ export function TrustGraphScreen() {
               <Card tone="yellow">
                 <ThemedText variant="bodyStrong">Selected record</ThemedText>
                 <ThemedText>{selected.label}</ThemedText>
-                {selected.detail ? <ThemedText>{selected.detail}</ThemedText> : null}
+                {selected.detail ? <ThemedText>{readableDetail(selected.detail)}</ThemedText> : null}
                 {scope === 'transaction' ? <Button variant="quiet" title="View this transaction" onPress={() => router.push({ pathname: '/work/[id]', params: { id: workId } })} /> : null}
                 {selectedEdges.length ? selectedEdges.map((edge, index) => (
                   <View key={`${edge.from_id}-${edge.relationship}-${index}`} style={styles.edge}>

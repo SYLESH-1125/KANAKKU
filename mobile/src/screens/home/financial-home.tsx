@@ -83,9 +83,9 @@ export function FinancialHome() {
           {totals.deductionsPaise > 0 ? <Metric label="Deductions" value={formatMoney(totals.deductionsPaise)} destination="/history?filter=work" /> : null}
         </View>
       </Card>
-      <Button title="Tell me about your work" onPress={() => router.push('/stage1')} />
+      <Button title="Tell me about your work" onPress={() => router.push('/stage1?mode=voice')} />
       <View style={{ flexDirection: 'row', gap: spacing.xs }}>
-        <View style={{ flex: 1 }}><Button variant="secondary" title="Add work" onPress={() => router.push('/stage1')} /></View>
+        <View style={{ flex: 1 }}><Button variant="secondary" title="Add work" onPress={() => router.push('/stage1?mode=manual')} /></View>
         <View style={{ flex: 1 }}><Button variant="secondary" title="Collect" onPress={() => router.push('/history?filter=pending')} /></View>
         <View style={{ flex: 1 }}><Button variant="secondary" title="Receipt" onPress={() => router.push('/history?filter=work')} /></View>
       </View>

@@ -1,6 +1,6 @@
 import * as Crypto from 'expo-crypto';
 import * as ImagePicker from 'expo-image-picker';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
 import { Share, View } from 'react-native';
@@ -71,6 +71,7 @@ export function Stage1Capture() {
   const styles = useStyles();
   const { t, language } = useI18n();
   const router = useRouter();
+  const { mode } = useLocalSearchParams<{ mode?: string }>();
   const db = useSQLiteContext();
   const session = useSession((state) => state.session);
   const token = session?.token;
@@ -438,7 +439,7 @@ export function Stage1Capture() {
       <DemoDataNotice />
       {!result ? <>
       <ThemedText>{t('stage1Intro')}</ThemedText>
-      {streamId ? <VoiceCapture token={token} language={language} incomeStreamId={streamId} onUseDraft={useVoiceDraft} /> : null}
+      {mode !== 'manual' && streamId ? <VoiceCapture token={token} language={language} incomeStreamId={streamId} onUseDraft={useVoiceDraft} /> : null}
       <Button variant="secondary" title="Record an expense or money movement" onPress={() => router.push('/stage1-other')} />
       <Button variant="quiet" title="Import past records (CSV)" onPress={() => router.push('/stage1-import')} />
       <ThemedText variant="heading">{t('stage1Occupation')}</ThemedText>

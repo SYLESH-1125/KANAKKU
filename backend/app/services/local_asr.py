@@ -32,8 +32,8 @@ def _model(settings: Settings):
             try:
                 from faster_whisper import WhisperModel
                 from faster_whisper.utils import download_model
-            except ImportError:
-                raise Problem(503, "ASR_NOT_INSTALLED", "Local speech recognition is not installed.") from None
+            except (ImportError, PermissionError, OSError):
+                raise Problem(503, "ASR_NOT_INSTALLED", "Local speech recognition is unavailable. Enter the details manually.") from None
             try:
                 # Resolve names from the pre-populated HF cache only. Never trigger a model
                 # download at first use or send audio to an external transcription service.

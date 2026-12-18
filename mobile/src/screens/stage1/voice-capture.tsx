@@ -8,7 +8,7 @@ import {
   useAudioRecorderState,
 } from 'expo-audio';
 import { File } from 'expo-file-system';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 
 import { interpretCaptureText, transcribeVoice, type InterpretationCandidate, type InterpretTextResponse } from '@/api/stage1';
@@ -26,9 +26,9 @@ type Props = {
 };
 
 const copy = {
-  en: { title: 'Tell us about your work', record: 'Start recording', stop: 'Stop and transcribe', cancel: 'Discard recording', play: 'Play recording', pause: 'Pause playback', transcribe: 'Review these words', use: 'Use this draft', working: 'Checking your recording…', review: 'Check every amount and payment before saving.', transcript: 'Your words (you can edit them)', manual: 'You can type your words here if recording is unavailable.', error: 'We could not process the recording. Your words remain available to edit.', permission: 'Microphone access was not given. Type your words or enter the work manually.' },
-  ta: { title: 'உங்கள் வேலையைச் சொல்லுங்கள்', record: 'பதிவைத் தொடங்கு', stop: 'நிறுத்தி உரையாக மாற்று', cancel: 'பதிவை நீக்கு', play: 'பதிவை இயக்கு', pause: 'இயக்கத்தை நிறுத்து', transcribe: 'இந்த உரையைச் சரிபார்க்கவும்', use: 'இந்த வரைவைப் பயன்படுத்து', working: 'பதிவைச் சரிபார்க்கிறது…', review: 'சேமிப்பதற்கு முன் தொகைகளையும் பணப் பதிவுகளையும் சரிபார்க்கவும்.', transcript: 'உங்கள் சொற்கள் (திருத்தலாம்)', manual: 'பதிவு செய்ய முடியாவிட்டால் இங்கே எழுதலாம்.', error: 'பதிவைச் செயலாக்க முடியவில்லை. எழுதிய உரையைத் திருத்தலாம்.', permission: 'மைக்ரோஃபோன் அனுமதி இல்லை. இங்கே எழுதவும் அல்லது கைமுறையாகப் பதிவு செய்யவும்.' },
-  hi: { title: 'अपने काम के बारे में बताएं', record: 'रिकॉर्डिंग शुरू करें', stop: 'रोकें और लिखित रूप में बदलें', cancel: 'रिकॉर्डिंग हटाएँ', play: 'रिकॉर्डिंग सुनें', pause: 'प्लेबैक रोकें', transcribe: 'इन शब्दों की जाँच करें', use: 'इस मसौदे का उपयोग करें', working: 'रिकॉर्डिंग की जाँच हो रही है…', review: 'सहेजने से पहले सभी राशियाँ जाँचें।', transcript: 'आपके शब्द (संपादित करें)', manual: 'रिकॉर्डिंग उपलब्ध न हो तो यहाँ लिखें।', error: 'रिकॉर्डिंग को संसाधित नहीं कर सके। आपके शब्द उपलब्ध हैं।', permission: 'माइक्रोफ़ोन की अनुमति नहीं है। यहाँ लिखें या हाथ से दर्ज करें।' },
+  en: { title: 'Tell us about your work', record: 'Start recording', stop: 'Stop and transcribe', cancel: 'Discard recording', play: 'Play recording', pause: 'Pause playback', transcribe: 'Review these words', use: 'Use this draft', preparing: 'Preparing your recording…', transcribing: 'Transcribing your words…', interpreting: 'Understanding your entry…', review: 'Check every amount and payment before saving.', transcript: 'Your words (you can edit them)', manual: 'You can type your words here if recording is unavailable.', error: 'We could not process the recording. Your words remain available to edit.', permission: 'Microphone access was not given. Type your words or enter the work manually.' },
+  ta: { title: 'உங்கள் வேலையைச் சொல்லுங்கள்', record: 'பதிவைத் தொடங்கு', stop: 'நிறுத்தி உரையாக மாற்று', cancel: 'பதிவை நீக்கு', play: 'பதிவை இயக்கு', pause: 'இயக்கத்தை நிறுத்து', transcribe: 'இந்த உரையைச் சரிபார்க்கவும்', use: 'இந்த வரைவைப் பயன்படுத்து', preparing: 'பதிவைத் தயாரிக்கிறது…', transcribing: 'உங்கள் பேச்சை எழுத்தாக்குகிறது…', interpreting: 'பதிவைப் புரிந்துகொள்கிறது…', review: 'சேமிப்பதற்கு முன் தொகைகளையும் பணப் பதிவுகளையும் சரிபார்க்கவும்.', transcript: 'உங்கள் சொற்கள் (திருத்தலாம்)', manual: 'பதிவு செய்ய முடியாவிட்டால் இங்கே எழுதலாம்.', error: 'பதிவைச் செயலாக்க முடியவில்லை. எழுதிய உரையைத் திருத்தலாம்.', permission: 'மைக்ரோஃபோன் அனுமதி இல்லை. இங்கே எழுதவும் அல்லது கைமுறையாகப் பதிவு செய்யவும்.' },
+  hi: { title: 'अपने काम के बारे में बताएं', record: 'रिकॉर्डिंग शुरू करें', stop: 'रोकें और लिखित रूप में बदलें', cancel: 'रिकॉर्डिंग हटाएँ', play: 'रिकॉर्डिंग सुनें', pause: 'प्लेबैक रोकें', transcribe: 'इन शब्दों की जाँच करें', use: 'इस मसौदे का उपयोग करें', preparing: 'रिकॉर्डिंग तैयार हो रही है…', transcribing: 'आपकी आवाज़ लिखी जा रही है…', interpreting: 'आपकी बात समझी जा रही है…', review: 'सहेजने से पहले सभी राशियाँ जाँचें।', transcript: 'आपके शब्द (संपादित करें)', manual: 'रिकॉर्डिंग उपलब्ध न हो तो यहाँ लिखें।', error: 'रिकॉर्डिंग को संसाधित नहीं कर सके। आपके शब्द उपलब्ध हैं।', permission: 'माइक्रोफ़ोन की अनुमति नहीं है। यहाँ लिखें या हाथ से दर्ज करें।' },
 } satisfies Record<Language, Record<string, string>>;
 
 export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Props) {
@@ -42,16 +42,22 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
   const [interpretation, setInterpretation] = useState<InterpretTextResponse | null>(null);
   const [validationIssues, setValidationIssues] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [processing, setProcessing] = useState<'preparing' | 'transcribing' | 'interpreting' | null>(null);
   const [error, setError] = useState('');
+  const requestId = useRef(0);
+  const stopping = useRef(false);
+  const reviewedText = useRef('');
   const player = useAudioPlayer(uri);
   const playerStatus = useAudioPlayerStatus(player);
 
   useEffect(() => () => {
+    requestId.current += 1;
     void recorder.stop().catch(() => {});
     void setAudioModeAsync({ allowsRecording: false }).catch(() => {});
   }, [recorder]);
 
   const start = async () => {
+    requestId.current += 1;
     setError('');
     setCandidate(null);
     setInterpretation(null);
@@ -74,24 +80,36 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
   };
 
   const stop = useCallback(async () => {
+    if (stopping.current) return;
+    stopping.current = true;
+    const id = ++requestId.current;
     setBusy(true);
+    setProcessing('preparing');
     setError('');
     try {
       await recorder.stop();
       await setAudioModeAsync({ allowsRecording: false });
       const recordingUri = recorder.uri;
       if (!recordingUri) throw new Error('RECORDING_FILE_MISSING');
+      if (new File(recordingUri).size === 0) throw new Error('EMPTY_RECORDING');
+      if (id !== requestId.current) return;
       setUri(recordingUri);
+      setProcessing('transcribing');
       const result = await transcribeVoice(token, recordingUri);
+      if (id !== requestId.current) return;
       setTranscript(result.transcript);
+      setProcessing('interpreting');
       const interpreted = await interpretCaptureText(token, result.transcript, language, incomeStreamId);
+      if (id !== requestId.current) return;
+      reviewedText.current = result.transcript;
       setInterpretation(interpreted);
       setCandidate(interpreted.candidate);
       setValidationIssues(interpreted.validationIssues);
     } catch {
-      setError(words.error);
+      if (id === requestId.current) setError(words.error);
     } finally {
-      setBusy(false);
+      stopping.current = false;
+      if (id === requestId.current) { setBusy(false); setProcessing(null); }
     }
   }, [recorder, token, language, incomeStreamId, words]);
 
@@ -105,33 +123,40 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
 
   const interpret = async () => {
     if (!transcript.trim() || !incomeStreamId) return;
+    const id = ++requestId.current;
     setBusy(true);
+    setProcessing('interpreting');
     setError('');
     try {
       const interpreted = await interpretCaptureText(token, transcript.trim(), language, incomeStreamId);
+      if (id !== requestId.current) return;
+      reviewedText.current = transcript.trim();
       setInterpretation(interpreted);
       setCandidate(interpreted.candidate);
       setValidationIssues(interpreted.validationIssues);
     } catch {
-      setError(words.error);
+      if (id === requestId.current) setError(words.error);
     } finally {
-      setBusy(false);
+      if (id === requestId.current) { setBusy(false); setProcessing(null); }
     }
   };
 
   const useDraft = () => {
-    if (!candidate || !interpretation) return;
+    if (!candidate || !interpretation || transcript.trim() !== reviewedText.current) return;
     onUseDraft(transcript, interpretation);
   };
 
   const discard = async () => {
+    requestId.current += 1;
     if (recorderState.isRecording) await recorder.stop().catch(() => {});
-    if (uri) new File(uri).delete();
+    if (uri) { try { new File(uri).delete(); } catch { /* Recording may already be removed. */ } }
     setUri(null);
     setTranscript('');
     setCandidate(null);
     setInterpretation(null);
     setError('');
+    setBusy(false);
+    setProcessing(null);
     await setAudioModeAsync({ allowsRecording: false }).catch(() => {});
   };
 
@@ -149,11 +174,11 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       ) : (
         <Button title={words.record} onPress={start} disabled={busy} />
       )}
-      {busy ? <ThemedText role="status">{words.working}</ThemedText> : null}
+      {processing ? <ThemedText role="status">{words[processing]}</ThemedText> : null}
       {uri && !recorderState.isRecording ? (
         <Button variant="quiet" title={playerStatus.playing ? words.pause : words.play} onPress={() => playerStatus.playing ? player.pause() : player.play()} />
       ) : null}
-      <Field label={words.transcript} value={transcript} onChangeText={setTranscript} multiline numberOfLines={4} maxLength={12000} />
+      <Field label={words.transcript} value={transcript} onChangeText={(value) => { requestId.current += 1; setTranscript(value); setCandidate(null); setInterpretation(null); setValidationIssues([]); }} multiline numberOfLines={4} maxLength={12000} />
       <Button variant="secondary" title={words.transcribe} onPress={interpret} loading={busy} disabled={!incomeStreamId || !transcript.trim()} />
       {uri ? (
         <>

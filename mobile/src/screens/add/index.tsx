@@ -26,8 +26,8 @@ export function Add() {
         <View style={styles.heading}><ThemedText variant="heading" role="heading">What would you like to record?</ThemedText>
           <Button variant="quiet" title="Close" onPress={dismiss} /></View>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.others}>
-          <ActionCard icon="message" title="Speak about work" hint="Record, check the words, then review the amounts" onPress={() => router.replace('/stage1')} />
-          <ActionCard icon="work" title="Add work manually" hint="Work value, payments and money due" onPress={() => router.replace('/stage1')} />
+          <ActionCard icon="message" title="Speak about work" hint="Record, check the words, then review the amounts" onPress={() => router.replace('/stage1?mode=voice')} />
+          <ActionCard icon="work" title="Add work manually" hint="Work value, payments and money due" onPress={() => router.replace('/stage1?mode=manual')} />
           <ActionCard icon="wallet" title="Collect money still due" hint="Record a payment against saved work" onPress={() => router.replace('/history?filter=pending')} />
           <ActionCard icon="moneyOut" title="Record an expense" hint="Keep spending separate from earned money" onPress={() => router.replace('/stage1-other')} />
           <ActionCard icon="moneyOut" title="Transfer, deposit or loan" hint="Record money moved without counting it as earnings" onPress={() => router.replace('/stage1-other')} />

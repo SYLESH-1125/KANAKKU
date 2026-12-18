@@ -1,3 +1,5 @@
+import logging
+import time
 from pathlib import Path as FilePath
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -33,6 +35,8 @@ from app.services import financial_history, stage1, stage1_confirmations, stage1
 from app.services.ai_interpretation import interpret_text
 from app.services.local_asr import MAX_AUDIO_BYTES, transcribe_audio
 from app.services.service_matching import match_service
+
+_voice_log = logging.getLogger("kanakku.voice")
 
 router = APIRouter(prefix="/stage1", tags=["Stage 1 capture"])
 StreamId = Annotated[UUID, Path()]
@@ -94,7 +98,14 @@ async def interpret_text_candidate(
         (worker, body.income_stream_id),
     ).fetchone() is None:
         raise Problem(404, "STREAM_NOT_FOUND", "Income stream not found.")
+    started = time.perf_counter()
     candidate, provider, fallback, raw_model_candidate, validation_issues, model_used = await interpret_text(body.text, settings)
+    if settings.is_development:
+        _voice_log.info(
+            "interpretation_complete provider=%s model=%s fallback=%s issues=%d latency_ms=%d",
+            provider, model_used or "none", fallback or "none", len(validation_issues),
+            round((time.perf_counter() - started) * 1000),
+        )
     candidate.service_id = None
     candidate.service_id_origin = None
     if body.income_stream_id is not None and candidate.work_description:
@@ -144,7 +155,14 @@ async def transcribe_voice(
             if size > MAX_AUDIO_BYTES:
                 raise Problem(413, "AUDIO_TOO_LARGE", "Audio must be smaller than 20 MB.")
             chunks.append(chunk)
+        started = time.perf_counter()
         result = await transcribe_audio(b"".join(chunks), FilePath(file.filename or "audio").name, settings)
+        if settings.is_development:
+            _voice_log.info(
+                "transcription_complete provider=%s model=%s duration_s=%s bytes=%d latency_ms=%d",
+                result["provider"], result["model"], result["durationSeconds"], size,
+                round((time.perf_counter() - started) * 1000),
+            )
         return TranscriptResponse.model_validate(result)
     finally:
         await file.close()

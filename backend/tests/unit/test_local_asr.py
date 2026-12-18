@@ -1,4 +1,5 @@
 import asyncio
+import builtins
 from pathlib import Path
 
 import pytest
@@ -36,3 +37,19 @@ def test_temporary_audio_is_removed_after_inference_failure(tmp_path: Path, monk
         asyncio.run(local_asr.transcribe_audio(b"RIFFxxxxWAVE", "clip.wav", settings))
     assert len(observed) == 1
     assert not observed[0].exists()
+
+
+def test_unreadable_asr_package_returns_manual_fallback(monkeypatch):
+    original_import = builtins.__import__
+
+    def unreadable_package(name, *args, **kwargs):
+        if name == "faster_whisper":
+            raise PermissionError("package is not readable")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", unreadable_package)
+    monkeypatch.setattr(local_asr, "_MODEL", None)
+    with pytest.raises(Problem) as result:
+        local_asr._model(Settings(_env_file=None))
+    assert result.value.status == 503
+    assert result.value.code == "ASR_NOT_INSTALLED"

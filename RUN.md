@@ -32,11 +32,12 @@ For this workspace, use the supplied Python 3.13.17 and the project's already in
 The script checks for a running server and uses the correct package order. The equivalent manual command is:
 
 ```powershell
-$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path
+$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path ..\.tools\voice-site).Path
+$env:HF_HOME = (Resolve-Path ..\.tools\huggingface).Path
 ..\.tools\python313\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Keep `.venv\Lib\site-packages` first. The `.tools` copy of `click` can raise `PermissionError` for the normal Windows account; the installed `.venv` copy imports successfully. Check `& '..\.tools\python313\python.exe' -c 'import click, uvicorn; print(click.__file__)'` if startup fails. Do not change folder ownership or Windows security settings for this issue.
+Keep `.venv\Lib\site-packages` first. The old `backend/.tools/site-packages` copy has administrator-only files and must not be placed on the normal user's Python path. The dedicated ignored `.tools/voice-site` contains the pinned speech dependencies. Check `& '..\.tools\python313\python.exe' -c 'import click, uvicorn, faster_whisper, av; print(av.__version__)'` if startup fails. The expected PyAV version is 18.1.1.
 
 The Stage 2 outbox consumer starts with FastAPI by default. Set `KANAKKU_ENABLE_STAGE2_WORKER=false` in `backend/.env` only when intentionally pausing background assessment; the Stage 1 financial capture remains available and events stay pending.
 
@@ -113,7 +114,7 @@ Manual capture remains available when inference is disabled. This workspace alre
 For a fresh laptop, the `requirements-dev.txt` installation above already includes the pinned speech and matching packages. The following project-local command is only for this existing workspace if those packages are missing:
 
 ```powershell
-..\.tools\python313\python.exe -m pip install --target .tools\site-packages faster-whisper==1.2.1 rapidfuzz==3.14.7
+..\.tools\python313\python.exe -m pip install --target ..\.tools\voice-site --no-compile faster-whisper==1.2.1 rapidfuzz==3.14.7 av==18.1.1
 ```
 
 The existing `mobile/package-lock.json` already includes Expo Audio; `npm ci` installs it. For a fresh local Ollama installation, pull the two configured models once:
