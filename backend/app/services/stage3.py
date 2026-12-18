@@ -31,6 +31,9 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
     if end < start:
         raise ValueError('End precedes start')
     payments = payments or {}
+    # A revision is represented by the latest work row, never an additional event.
+    unique = {r['id']: r for r in rows}
+    rows = list(unique.values())
     work = [r for r in rows if r['kind'] == 'WORK' and r.get('status') != 'CANCELLED']
     selected = [r for r in rows if (d := _day(r.get('activity_date'))) and start <= d <= end]
     selected_work = [r for r in selected if r['kind'] == 'WORK' and r.get('status') != 'CANCELLED']
@@ -39,9 +42,14 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
     # A work row is a service value; payment claims are cash. Movements are kept separate
     # because transfers, loans and repayments are not earned income.
     receipt_rows = []
+    payment_allocations = set()
     for r in work:
         for p in payments.get(r['id'], []):
             d = _day(p.get('paid_at'))
+            allocation_key = (r['id'], p['id'])
+            if allocation_key in payment_allocations:
+                continue
+            payment_allocations.add(allocation_key)
             if p.get('status') == 'REPORTED_RECEIVED' and d and start <= d <= end:
                 receipt_rows.append({'work_id': r['id'], 'date': d.isoformat(),
                                      'amount_paise': int(p.get('allocated_paise') or 0),
@@ -85,6 +93,9 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
     for r in business:
         months[r['activity_date'][:7]]['business_expenses_paise'] += int(r.get('amount_paise') or 0)
     month_list = [{'month': m, **v} for m, v in sorted(months.items())]
+    for index, item in enumerate(month_list):
+        window = month_list[max(0, index-2):index+1]
+        item['rolling_three_recorded_months_paise'] = round(mean(x['received_paise'] for x in window)) if len(window) == 3 else None
     observed = [v['received_paise'] for v in month_list if v['received_paise'] > 0]
     full_months = [v for v in month_list if start < date.fromisoformat(v['month'] + '-01')
                    and date.fromisoformat(v['month'] + '-01') < end.replace(day=1)]
@@ -100,6 +111,30 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
                 'unresolved_payment_identity_count': profile.get('unresolved_payment_identity_count', 0),
                 'limitations': profile.get('limitations', []), 'schema_version': profile.get('schema_version')}
     concentration = max((v['received_paise'] for v in occupation.values()), default=0) / received if received else None
+    seasonal = seasonality(month_list)
+    occupied = occupation_insights(selected_work, selected, receipt_rows, payments)
+    evidence_count = sum(1 for r in selected_work if (r.get('evidence_count') or 0) > 0)
+    collection_rate = (received / (received + pending)) if received + pending else None
+    readiness = {
+        'income_history': len(observed), 'collection_pending_paise': pending,
+        'evidence_limitations': profile.get('limitations', []),
+        'pending_discrepancies': len(profile.get('findings', [])),
+        'household_authorized': bool(profile.get('household_assessment') and
+                                     profile['household_assessment'].get('consent_status') == 'GRANTED'),
+        'indicators': [
+            {'name': 'Income history', 'state': 'Well documented' if len(observed) >= 12 else 'Insufficient history',
+             'detail': f'{len(observed)} recorded earning months', 'action': 'Record work consistently'},
+            {'name': 'Income consistency', 'state': 'Insufficient history' if len(stable) < 3 else ('Needs attention' if pstdev(stable)/mean(stable) > .5 else 'Well documented'),
+             'detail': 'Based on complete recorded months only', 'action': 'Review monthly variations'},
+            {'name': 'Payment collection', 'state': 'Needs attention' if pending else 'Well documented',
+             'detail': f'{pending} paise outstanding on selected work', 'action': 'Follow up on pending payments'},
+            {'name': 'Expenses', 'state': 'Missing information' if not expenses else 'Under review',
+             'detail': f'{len(expenses)} expense records', 'action': 'Record business and personal expenses'},
+            {'name': 'Supporting evidence', 'state': 'Needs attention' if evidence_count < len(selected_work) else 'Well documented',
+             'detail': f'{evidence_count} of {len(selected_work)} work records have linked evidence', 'action': 'Add available receipts or confirmations'},
+            {'name': 'Discrepancies', 'state': 'Under review' if profile.get('findings') else 'Well documented',
+             'detail': f"{len(profile.get('findings', []))} current findings", 'action': 'Review Income Inbox'},
+        ]}
     return {'schema_version': 1, 'period': {'start': start.isoformat(), 'end': end.isoformat()},
             'generated_on': date.today().isoformat(), 'worker_id': profile.get('worker_id'),
             'overview': {'work_value_paise': _sum(selected_work, 'work_value_paise'),
@@ -110,9 +145,14 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
                          'net_business_cash_flow_paise': received-business_paise,
                          'recorded_remaining_cash_flow_paise': received-business_paise-personal_paise,
                          'active_earning_days': len({r['activity_date'] for r in selected_work if r.get('activity_date')}),
-                         'work_count': len(selected_work)},
+                         'work_count': len(selected_work),
+                         'platform_deductions_paise': _sum(selected_work, 'deductions_paise')},
             'months': month_list, 'occupations': dict(occupation), 'payment_methods': dict(methods),
-            'receipts': receipt_rows, 'collections': [dict(id=r['id'], date=r.get('activity_date'),
+            'occupation_insights': occupied, 'seasonality': seasonal,
+            'receipts': receipt_rows,
+            'expenses': [dict(id=r['id'], date=r.get('activity_date'), category=r.get('category'),
+                              amount_paise=r.get('amount_paise'), description=r.get('description')) for r in expenses],
+            'collections': [dict(id=r['id'], date=r.get('activity_date'),
                 occupation=r.get('occupation'), pending_paise=r.get('pending_paise'),
                 received_paise=r.get('received_paise'), partial=bool(r.get('received_paise') and r.get('pending_paise')))
                 for r in selected_work if (r.get('pending_paise') or 0) > 0],
@@ -120,14 +160,72 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
                           'median_recorded_monthly_paise': round(median(observed)) if observed else None,
                           'coefficient_of_variation': round(pstdev(stable)/mean(stable), 3) if len(stable) >= 3 and mean(stable) else None,
                           'recorded_month_count': len(observed), 'income_source_concentration': round(concentration, 3) if concentration is not None else None,
-                          'seasonality': 'Insufficient history: two or more years of comparable recorded months are needed.'},
-            'readiness': {'income_history': len(observed), 'collection_pending_paise': pending,
-                          'evidence_limitations': profile.get('limitations', []),
-                          'pending_discrepancies': len(profile.get('findings', [])),
-                          'household_authorized': bool(profile.get('household_assessment') and
-                                                       profile['household_assessment'].get('consent_status') == 'GRANTED')},
+                          'seasonality': seasonal['explanation'],
+                          'collection_rate': round(collection_rate, 3) if collection_rate is not None else None},
+            'readiness': readiness,
             'reconciliation': identity, 'missing_information': missing,
             'record_ids': [r['id'] for r in selected]}
+
+
+def seasonality(months: list[dict]) -> dict:
+    """Only identify repeated relative peaks/troughs in adequately covered calendar years."""
+    by_year = defaultdict(dict)
+    for item in months:
+        if item['received_paise'] > 0:
+            year, month = map(int, item['month'].split('-'))
+            by_year[year][month] = item['received_paise']
+    years = [year for year, values in by_year.items() if len(values) >= 8]
+    if len(years) < 2:
+        return {'supported': False, 'observations': [], 'explanation':
+                'At least two years with eight recorded earning months each are needed for annual seasonality.',
+                'coverage': {str(y): len(v) for y, v in by_year.items()}}
+    observations = []
+    for month in range(1, 13):
+        values = [by_year[y][month] for y in years if month in by_year[y]]
+        if len(values) < 2:
+            continue
+        relative = [by_year[y][month] / median(by_year[y].values()) for y in years if month in by_year[y]]
+        if all(v >= 1.15 for v in relative):
+            direction = 'higher'
+        elif all(v <= .85 for v in relative):
+            direction = 'lower'
+        else:
+            continue
+        observations.append({'month': month, 'direction': direction,
+                             'years': [y for y in years if month in by_year[y]],
+                             'values_paise': values,
+                             'explanation': f'Recorded receipts were {direction} than each year’s median in {date(2000,month,1).strftime("%B")} across {len(values)} comparable years.'})
+    return {'supported': True, 'observations': observations,
+            'explanation': f'{len(observations)} repeated monthly patterns across {len(years)} adequately recorded years.' if observations else 'No repeated high or low month meets the comparison threshold.',
+            'coverage': {str(y): len(v) for y, v in by_year.items()}}
+
+
+def occupation_insights(work: list[dict], selected: list[dict], receipts: list[dict], payments: dict) -> dict:
+    results = {}
+    for code in sorted({r.get('occupation') or 'OTHER' for r in work}):
+        items = [r for r in work if (r.get('occupation') or 'OTHER') == code]
+        ids = {r['id'] for r in items}
+        known = [r['work_value_paise'] for r in items if r.get('work_value_paise') is not None]
+        received = sum(p['amount_paise'] for p in receipts if p['work_id'] in ids) if payments else _sum(items, 'received_paise')
+        entry = {'work_count': len(items), 'known_average_work_value_paise': round(mean(known)) if known else None,
+                 'received_paise': received, 'pending_paise': _sum(items, 'pending_paise'),
+                 'active_days': len({r['activity_date'] for r in items if r.get('activity_date')}),
+                 'platform_deductions_paise': _sum(items, 'deductions_paise'), 'record_ids': list(ids)}
+        name = code.upper()
+        if 'DELIVERY' in name:
+            entry['gross_earnings_paise'] = _sum(items, 'work_value_paise')
+            entry['net_settlement_paise'] = entry['gross_earnings_paise'] - entry['platform_deductions_paise']
+            entry['received_per_active_day_paise'] = round(received / entry['active_days']) if entry['active_days'] else None
+        if 'TAILOR' in name:
+            entry['average_order_value_paise'] = entry['known_average_work_value_paise']
+        if 'DAIRY' in name:
+            entry['quantity_litres'] = None
+            entry['rate_per_litre_paise'] = None
+            entry['missing_detail'] = 'Quantity and rate require occupation-specific source fields.'
+        if 'TUITION' in name:
+            entry['fee_months'] = len({r['activity_date'][:7] for r in items if r.get('activity_date')})
+        results[code] = entry
+    return results
 
 
 def snapshot(connection: Connection, worker: UUID, start: date, end: date) -> dict:
@@ -150,7 +248,21 @@ def answer(question: str, data: dict) -> dict:
     q = question.casefold()
     o = data['overview']
     money = lambda n: f"₹{n/100:,.2f}"
-    if any(s in q for s in ('owe', 'pending', 'due', 'பாக்கி', 'கடன்')):
+    if any(s in q for s in ('largest expense', 'biggest expense', 'அதிக செலவு')):
+        largest = max(data['expenses'], key=lambda x: x['amount_paise'] or 0, default=None)
+        response = (f"Largest recorded expense: {money(largest['amount_paise'])} ({largest.get('description') or largest.get('category') or 'expense'})." if largest else 'No expenses are recorded for this period.')
+        ids = [largest['id']] if largest else []
+    elif any(s in q for s in ('compare', 'last month', 'previous month', 'ஒப்பிடு')):
+        months = data['months']
+        if len(months) >= 2:
+            latest, previous = months[-1], months[-2]
+            delta = latest['received_paise'] - previous['received_paise']
+            response = f"Recorded receipts in {latest['month']}: {money(latest['received_paise'])}; {previous['month']}: {money(previous['received_paise'])}. Difference: {money(delta)}."
+            ids = latest['record_ids'] + previous['record_ids']
+        else:
+            response = 'Two recorded months are needed for a comparison. Missing months are not zero income.'
+            ids = []
+    elif any(s in q for s in ('owe', 'pending', 'due', 'பாக்கி', 'கடன்')):
         records = sorted(data['collections'], key=lambda r: r['pending_paise'] or 0, reverse=True)
         response = f"Recorded pending payments: {money(o['pending_paise'])} across {len(records)} work records."
         ids = [r['id'] for r in records]
