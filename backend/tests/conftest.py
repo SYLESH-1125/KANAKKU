@@ -9,6 +9,10 @@ os.environ["KANAKKU_DATABASE_URL"] = ""
 os.environ["KANAKKU_LOCAL_DATABASE_DIR"] = str(BACKEND / "var" / "test-postgres")
 os.environ["KANAKKU_FILES_DIR"] = tempfile.mkdtemp(prefix="kanakku-files-")
 os.environ["KANAKKU_ENABLE_STAGE2_WORKER"] = "false"  # Tests drive the durable consumer explicitly.
+os.environ["KANAKKU_DIGILOCKER_MOCK_ENABLED"] = "true"
+os.environ["KANAKKU_DIGILOCKER_MODE"] = "mock"
+os.environ["KANAKKU_DEMO_MODE"] = "true"
+os.environ["KANAKKU_SECRET"] = "test-only-digilocker-fingerprint-key"
 # Made-up WhatsApp settings: tests never reach Meta, and these replace any in .env.
 os.environ["KANAKKU_ENABLE_WHATSAPP"] = "true"
 os.environ["KANAKKU_WHATSAPP_TOKEN"] = "test-token"

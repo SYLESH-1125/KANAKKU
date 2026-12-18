@@ -52,6 +52,15 @@ class Settings(BaseSettings):
     demo_mode: bool = False
     enable_stage2_worker: bool = True
 
+    # No government API is contacted. Explicit opt-in in the local development database only.
+    digilocker_mock_enabled: bool = False
+    digilocker_mode: str = "disabled"
+    digilocker_session_ttl: int = Field(default=600, ge=60, le=1800)
+
+    @property
+    def digilocker_demo_ready(self) -> bool:
+        return self.demo_enabled and self.digilocker_mock_enabled and self.digilocker_mode == "mock"
+
     # WhatsApp Business Platform (Meta Cloud API). All empty means WhatsApp is switched off.
     # Each also answers to the name Meta's own guides use, e.g. WHATSAPP_ACCESS_TOKEN.
     # Credentials alone never turn this provider on.

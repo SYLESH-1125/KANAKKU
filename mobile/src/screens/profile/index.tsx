@@ -49,6 +49,7 @@ export function ProfileHome() {
       </Card>
 
       <Card style={styles.rows}>
+        {__DEV__ && session ? <LinkRow icon="shield" title="e-Shram Verification" value="Simulated DigiLocker consent and card check" onPress={() => router.push('/digilocker')} /> : null}
         <LinkRow
           icon="passport"
           title={t('passportTitle')}

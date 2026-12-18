@@ -108,7 +108,7 @@ function Screens() {
         ),
       })}>
       {/* A new worker sees only the welcome. Finishing it swaps in the rest of the app. */}
-      <Stack.Protected guard={!welcomed}>
+      <Stack.Protected guard={!welcomed} redirectTo="/(tabs)">
         <Stack.Screen
           name="welcome/[step]"
           options={({ route }) => {
@@ -118,7 +118,7 @@ function Screens() {
           }}
         />
       </Stack.Protected>
-      <Stack.Protected guard={welcomed}>
+      <Stack.Protected guard={welcomed} redirectTo="/welcome/hello">
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="stage1" options={{ title: t('stage1Title') }} />
         <Stack.Screen name="stage1-import" options={{ title: 'Import history' }} />
@@ -152,6 +152,9 @@ function Screens() {
         <Stack.Screen name="family" options={{ title: t('familyTitle') }} />
         <Stack.Screen name="whatsapp" options={{ title: t('whatsappTitle') }} />
         <Stack.Screen name="account" options={{ title: t('accountTitle') }} />
+        <Stack.Screen name="digilocker/index" options={{ title: 'e-Shram Verification' }} />
+        <Stack.Screen name="digilocker/mock" options={{ title: 'Simulated DigiLocker' }} />
+        <Stack.Screen name="digilocker/callback" options={{ title: 'Verification Result' }} />
         <Stack.Screen name="login" options={{ title: '' }} />
       </Stack.Protected>
     </Stack>
