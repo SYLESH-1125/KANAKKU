@@ -127,12 +127,16 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
         'evidence_limitations': profile.get('limitations', []),
         'pending_discrepancies': len(profile.get('findings', [])),
         'household_authorized': bool(profile.get('household_assessment') and
-                                     profile['household_assessment'].get('consent_status') == 'GRANTED'),
+                                     profile['household_assessment'].get('consent_status') == 'CONSENTED_SCOPE'),
+        'household_assessment': profile.get('household_assessment') if profile.get('household_assessment') and
+                                profile['household_assessment'].get('consent_status') == 'CONSENTED_SCOPE' else None,
         'indicators': [
             {'name': 'Income history', 'state': 'Well documented' if len(observed) >= 12 else 'Insufficient history',
              'detail': f'{len(observed)} recorded earning months', 'action': 'Record work consistently'},
             {'name': 'Income consistency', 'state': 'Insufficient history' if len(stable) < 3 else ('Needs attention' if pstdev(stable)/mean(stable) > .5 else 'Well documented'),
              'detail': 'Based on complete recorded months only', 'action': 'Review monthly variations'},
+            {'name': 'Income diversity', 'state': 'Missing information' if not occupation else ('Needs attention' if concentration is not None and concentration > .8 else 'Well documented'),
+             'detail': f'{len(occupation)} recorded occupations', 'action': 'Review occupation contributions'},
             {'name': 'Payment collection', 'state': 'Needs attention' if pending else 'Well documented',
              'detail': f'{pending} paise outstanding on selected work', 'action': 'Follow up on pending payments'},
             {'name': 'Expenses', 'state': 'Missing information' if not expenses else 'Under review',
@@ -141,6 +145,8 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
              'detail': f'{evidence_count} of {len(selected_work)} work records have linked evidence', 'action': 'Add available receipts or confirmations'},
             {'name': 'Discrepancies', 'state': 'Under review' if profile.get('findings') else 'Well documented',
              'detail': f"{len(profile.get('findings', []))} current findings", 'action': 'Review Income Inbox'},
+            {'name': 'Household information', 'state': 'Well documented' if profile.get('household_assessment') and profile['household_assessment'].get('consent_status') == 'CONSENTED_SCOPE' else 'Missing information',
+             'detail': 'Only an authorized household assessment is included', 'action': 'Review household authorization'},
         ]}
     return {'schema_version': 1, 'period': {'start': start.isoformat(), 'end': end.isoformat()},
             'generated_on': date.today().isoformat(), 'worker_id': profile.get('worker_id'),
@@ -286,8 +292,14 @@ def answer(question: str, data: dict) -> dict:
         response = f"Business expenses: {money(o['business_expenses_paise'])}; personal expenses: {money(o['personal_expenses_paise'])}."
         ids = data['record_ids']
     elif any(s in q for s in ('cash flow', 'cashflow', 'கையிருப்பு')):
-        response = f"Recorded business cash flow: {money(o['net_business_cash_flow_paise'])}. After personal expenses: {money(o['recorded_remaining_cash_flow_paise'])}. Missing cash transactions may change this."
+        largest = max(data['expenses'], key=lambda x: x['amount_paise'] or 0, default=None)
+        reason = f" Largest recorded expense: {money(largest['amount_paise'])}." if largest and 'why' in q else ''
+        response = f"Recorded business cash flow: {money(o['net_business_cash_flow_paise'])}. After personal expenses: {money(o['recorded_remaining_cash_flow_paise'])}. Pending on selected work: {money(o['pending_paise'])}.{reason} Missing cash transactions may change this."
         ids = data['record_ids']
+    elif any(name.casefold() in q for name in data['occupations']):
+        name, values = next((name, values) for name, values in data['occupations'].items() if name.casefold() in q)
+        response = f"{name}: {money(values['received_paise'])} recorded receipts, {money(values['work_value_paise'])} work value and {money(values['pending_paise'])} pending."
+        ids = values['record_ids']
     elif any(s in q for s in ('occupation', 'which work', 'வேலை')):
         ordered = sorted(data['occupations'].items(), key=lambda x: x[1]['received_paise'], reverse=True)
         response = 'Recorded receipts by occupation: ' + ', '.join(f"{k}: {money(v['received_paise'])}" for k,v in ordered) if ordered else 'No dated occupation income is recorded for this period.'

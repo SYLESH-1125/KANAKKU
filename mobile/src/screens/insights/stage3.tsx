@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { useSession } from '@/account/session';
-import { askKanakku, downloadReportPdf, getIntelligence, getReportPreview, getStage3Report, type Intelligence, type ReportPreview } from '@/api/stage3';
+import { askKanakku, downloadReportPdf, getIntelligence, getReportPreview, type Intelligence, type ReportPreview } from '@/api/stage3';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Chips } from '@/components/chips';
@@ -17,9 +17,9 @@ const rupees = (p: number | null | undefined) => p == null ? '—' : `₹${(p / 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c] || c));
 type Period = 'month' | 'previous' | 'three' | 'six' | 'twelve' | 'week' | 'day' | 'custom';
-const sections = ['Overview', 'Monthly income', 'Occupations', 'Expenses', 'Cash flow', 'Stability', 'Seasonality', 'Outstanding', 'Evidence', 'Findings'] as const;
+const sections = ['Worker profile', 'Overview', 'Monthly income', 'Occupations', 'Expenses', 'Cash flow', 'Stability', 'Seasonality', 'Outstanding', 'Evidence', 'Findings', 'Household summary'] as const;
 type Section = typeof sections[number];
-const sectionKeys: Record<Section,string> = {Overview:'income_overview','Monthly income':'monthly_income',Occupations:'occupation_breakdown',Expenses:'expenses','Cash flow':'cash_flow',Stability:'income_stability',Seasonality:'seasonality',Outstanding:'outstanding_payments',Evidence:'evidence_summary',Findings:'unresolved_findings'};
+const sectionKeys: Record<Section,string> = {'Worker profile':'worker_profile',Overview:'income_overview','Monthly income':'monthly_income',Occupations:'occupation_breakdown',Expenses:'expenses','Cash flow':'cash_flow',Stability:'income_stability',Seasonality:'seasonality',Outstanding:'outstanding_payments',Evidence:'evidence_summary',Findings:'unresolved_findings','Household summary':'authorized_household_summary'};
 
 export function Stage3Insights() {
   const token = useSession(s => s.session?.token);
@@ -31,9 +31,10 @@ export function Stage3Insights() {
   const [error, setError] = useState('');
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
+  const [answerSources, setAnswerSources] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [chosen, setChosen] = useState<Section[]>([...sections]);
+  const [chosen, setChosen] = useState<Section[]>(sections.filter(x=>x!=='Household summary'));
   const [reportPreview,setReportPreview] = useState<ReportPreview|null>(null);
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
@@ -57,7 +58,7 @@ export function Stage3Insights() {
   const ask = async () => {
     if (!token || !question.trim() || !from || !to) return;
     setBusy(true);
-    try { const result = await askKanakku(token, question.trim(), from, to); setAnswer(result.answer); }
+    try { const result = await askKanakku(token, question.trim(), from, to); setAnswer(result.answer); setAnswerSources(result.supporting_work_ids); }
     catch { setAnswer('Could not answer right now. Please try again.'); }
     finally { setBusy(false); }
   };
@@ -73,27 +74,8 @@ export function Stage3Insights() {
         setTimeout(()=>URL.revokeObjectURL(url),30000);
         return;
       }
-      const r = await getStage3Report(token, from, to);
-      const d = r.intelligence;
-      const rows = [
-        ['Work value', rupees(d.overview.work_value_paise)], ['Received', rupees(d.overview.received_paise)],
-        ['Pending', rupees(d.overview.pending_paise)], ['Business expenses', rupees(d.overview.business_expenses_paise)],
-        ['Personal expenses', rupees(d.overview.personal_expenses_paise)], ['Business cash flow', rupees(d.overview.net_business_cash_flow_paise)],
-      ];
-      const table = (name: Section, body: string) => chosen.includes(name) ? `<section><h2>${name}</h2><table>${body}</table></section>` : '';
-      const line = (a:string,b:string) => `<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`;
-      const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:18mm}body{font-family:Arial,'Noto Sans Tamil',sans-serif;color:#17365d;font-size:11pt}h1{color:#124c9c}h2{border-bottom:2px solid #c9d9f0}table{border-collapse:collapse;width:100%}td{padding:9px;border-bottom:1px solid #ccd8e8;text-align:left}section{break-inside:avoid;margin:20px 0}small{color:#52657c}</style></head><body><h1>KANAKKU Income Report</h1><small>Worker self report · ${esc(from)} to ${esc(to)} · ${esc(r.report_date)} · ${esc(r.snapshot_version)}</small>
-      ${table('Overview',rows.map(x=>line(x[0],x[1])).join(''))}
-      ${table('Monthly income',d.months.map(m=>line(m.month,rupees(m.received_paise))).join(''))}
-      ${table('Occupations',Object.entries(d.occupations).map(([name,v])=>line(name,rupees(v.received_paise))).join(''))}
-      ${table('Expenses',line('Business',rupees(d.overview.business_expenses_paise))+line('Personal',rupees(d.overview.personal_expenses_paise)))}
-      ${table('Cash flow',line('Business',rupees(d.overview.net_business_cash_flow_paise))+line('Recorded remaining',rupees(d.overview.recorded_remaining_cash_flow_paise)))}
-      ${table('Stability',line('Average recorded month',rupees(d.stability.average_recorded_monthly_paise))+line('Median recorded month',rupees(d.stability.median_recorded_monthly_paise)))}
-      ${table('Seasonality',line('Historical analysis',d.stability.seasonality))}
-      ${table('Outstanding',d.collections.map(c=>line(c.date||'Undated',rupees(c.pending_paise))).join(''))}
-      ${table('Evidence',line('Established all-time receipts',rupees(d.reconciliation.established_canonical_receipts_paise))+line('Unresolved payment identities',String(d.reconciliation.unresolved_payment_identity_count)))}
-      ${table('Findings',[...d.missing_information,...d.reconciliation.limitations].map((x,i)=>line(`Finding ${i+1}`,x)).join(''))}
-      <small>Private customer details excluded. Recorded information may be incomplete. This is not an audited statement or lender certificate.</small></body></html>`;
+      const projection = await getReportPreview(token,from,to,chosen.map(x=>sectionKeys[x]));
+      const html = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:A4;margin:18mm}body{font-family:Arial,'Noto Sans Tamil',sans-serif;color:#17365d;font-size:11pt}h1{color:#124c9c}h2{border-bottom:2px solid #c9d9f0}table{border-collapse:collapse;width:100%}td{padding:9px;border-bottom:1px solid #ccd8e8;text-align:left}section{break-inside:avoid;margin:20px 0}small{color:#52657c}</style></head><body><h1>KANAKKU Income Report</h1><small>Report ${esc(projection.report_id)} · ${esc(from)} to ${esc(to)} · ${esc(projection.generated_at)} · snapshot ${projection.source_snapshot_version}</small>${projection.sections.map(s=>`<section><h2>${esc(s.title)}</h2><table>${s.rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</table></section>`).join('')}<h2>Definitions and limitations</h2><ul>${[...projection.definitions,...projection.limitations].map(item=>`<li>${esc(item)}</li>`).join('')}</ul><small>${esc(projection.privacy)} ${esc(projection.disclaimer)}</small></body></html>`;
       await sharePdf(html, 'KANAKKU Income Report');
     } catch { setError('Could not generate the report.'); }
     finally { setBusy(false); }
@@ -137,11 +119,13 @@ export function Stage3Insights() {
             <View style={[styles.bar,{backgroundColor:colors.brand,width:`${Math.max(2,100*m.received_paise/Math.max(1,...data.months.map(v=>Math.max(v.received_paise,v.business_expenses_paise))))}%`}]} />
             <View style={[styles.bar,{backgroundColor:colors.yellowDeep,width:`${Math.max(2,100*m.business_expenses_paise/Math.max(1,...data.months.map(v=>Math.max(v.received_paise,v.business_expenses_paise))))}%`}]} />
           </View><ThemedText variant="small" style={styles.amount}>{rupees(m.received_paise)}</ThemedText></View>
+          {data.months.find(other=>other.month===`${Number(m.month.slice(0,4))-1}${m.month.slice(4)}`)&&<ThemedText variant="small">Previous year: {rupees(data.months.find(other=>other.month===`${Number(m.month.slice(0,4))-1}${m.month.slice(4)}`)?.received_paise)}</ThemedText>}
         </View>) : <ThemedText>No dated records in this period.</ThemedText>}</Card>
       <Card><ThemedText variant="heading">Ask KANAKKU</ThemedText>
         <TextInput value={question} onChangeText={setQuestion} placeholder="How much did I earn? / எனக்கு எவ்வளவு பாக்கி?" accessibilityLabel="Financial question" multiline />
         <Button title={busy ? 'Working…' : 'Ask'} onPress={ask} />
-        {answer ? <ThemedText>{answer}</ThemedText> : null}</Card>
+        {answer ? <ThemedText>{answer}</ThemedText> : null}
+        {answerSources.length>0&&<Button variant="quiet" title="Review supporting records" onPress={()=>router.push('/history')} />}</Card>
       <Card><ThemedText variant="heading">Occupations</ThemedText>
         {Object.entries(data.occupations).map(([name,v]) => <View key={name}><Detail label={name} value={`${rupees(v.received_paise)} received · ${rupees(v.pending_paise)} pending`} />
           {data.occupation_insights?.[name]?.average_order_value_paise!=null&&<Detail label="Average order value" value={rupees(data.occupation_insights[name].average_order_value_paise)} />}

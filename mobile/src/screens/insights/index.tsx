@@ -16,7 +16,6 @@ import { monthSummary } from '@/db/records';
 import { useLoaded } from '@/hooks/use-loaded';
 import { useI18n } from '@/i18n';
 import { useSession } from '@/account/session';
-import { ReconciledSummary } from '@/components/reconciled-summary';
 import { loadFacts } from '@/money-facts/load';
 import { findSeasons } from '@/money-facts/seasons';
 import { ForecastView } from '@/screens/forecast';
@@ -48,16 +47,6 @@ const views = ['viewOverview', 'viewTrends', 'viewSeasons', 'viewForecast'] as c
 export function Insights() {
   const signedIn = Boolean(useSession((state) => state.session));
   return signedIn ? <Stage3Insights /> : <LocalInsights />;
-}
-
-function FinancialInsights() {
-  const router = useRouter();
-  return <Screen title="Insights" subtitle="Your recorded work and supporting information">
-    <ReconciledSummary />
-    <Button variant="secondary" title="See TrustGraph" onPress={() => router.push('/stage2-graph')} />
-    <Button variant="quiet" title="Open Income Inbox" onPress={() => router.push('/stage2')} />
-    <Card><ThemedText variant="small">Income patterns, forecasts and readiness analysis need more history and are not shown as verified results here.</ThemedText></Card>
-  </Screen>;
 }
 
 function LocalInsights() {

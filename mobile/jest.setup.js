@@ -17,3 +17,4 @@ jest.mock('expo-sqlite/localStorage/install', () => {
 
 require('react-native-reanimated').setUpTests();
 require('react-native-gesture-handler/jestSetup');
+/* global jest */

@@ -68,7 +68,7 @@ def build_report(data: dict, *, sections: list[str] | None = None,
                                    ['Average recorded month', money(stability.get('average_recorded_monthly_paise'))],
                                    ['Median recorded month', money(stability.get('median_recorded_monthly_paise'))],
                                    ['Variability', str(stability.get('coefficient_of_variation') or 'Insufficient history')]]
-    seasonal = stability.get('seasonal_observations') or []
+    seasonal = data.get('seasonality', {}).get('observations') or []
     content['seasonality'] = [[str(item.get('explanation') or item)] for item in seasonal] or [[str(stability.get('seasonality') or 'Insufficient comparable history.')]]
     content['outstanding_payments'] = [[str(c.get('occupation') or 'Work'),
                                         money(c.get('pending_paise')),

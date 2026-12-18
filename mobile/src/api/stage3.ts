@@ -26,10 +26,10 @@ export const getIntelligence = (token: string, start: string, end: string) =>
   request<Intelligence>(`/stage3/intelligence${query(start, end)}`, { token });
 export const askKanakku = (token: string, question: string, start: string, end: string) =>
   request<{ answer: string; supporting_work_ids: string[]; limitations: string[] }>('/stage3/ask',
-    { token, method: 'POST', json: { question, start, end } });
+    { token, method: 'POST', json: { question, start, end, use_ai: true } });
 export const getStage3Report = (token: string, start: string, end: string) =>
   request<{ schema_version: number; snapshot_version: string; report_date: string; intelligence: Intelligence }>(`/stage3/report${query(start, end)}`, { token });
-const reportQuery = (start:string,end:string,sections:string[]) => `${query(start,end)}&sections=${encodeURIComponent(sections.join(','))}`;
+const reportQuery = (start:string,end:string,sections:string[]) => `${query(start,end)}&sections=${encodeURIComponent(sections.join(','))}&include_household=${sections.includes('authorized_household_summary')}`;
 export const getReportPreview = (token:string,start:string,end:string,sections:string[]) =>
   request<ReportPreview>(`/stage3/report/preview${reportQuery(start,end,sections)}`,{token});
 export const downloadReportPdf = (token:string,start:string,end:string,sections:string[]) =>
