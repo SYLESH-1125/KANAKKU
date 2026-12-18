@@ -3,7 +3,7 @@ import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 
-import { askForCode, checkCode, endSession, saveSession, useSession, type CodeSent } from '@/account/session';
+import { askForCode, checkCode, getAccountProfile, markProfileRestored, saveSession, useSession, type CodeSent, type Session } from '@/account/session';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Field } from '@/components/field';
@@ -12,7 +12,7 @@ import { StackScreen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { useI18n, type MessageKey } from '@/i18n';
 import { playIntro } from '@/components/intro-state';
-import { endWelcome, useProfile } from '@/profile/profile';
+import { endWelcome, restoreAuthenticatedProfile } from '@/profile/profile';
 import { claimRecords, syncNow } from '@/sync/sync';
 import { makeStyles, radius, spacing, useColors } from '@/theme';
 import { parsePhone } from '@/utils/phone';
@@ -37,6 +37,7 @@ export function Login() {
   const [tried, setTried] = useState(false);
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState<MessageKey | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<Session | null>(null);
 
   const phone = parsePhone(number);
   const allAgreed = agreed.length === agreements.length;
@@ -62,31 +63,36 @@ export function Login() {
     });
   }
 
-  const verify = (challengeId: string) =>
-    run(async () => {
-      const { isNew, ...session } = await checkCode(challengeId, code);
-      if (!(await claimRecords(db, session))) {
-        await endSession(session.token).catch(() => {});
-        setStep({ at: 'number' });
-        setProblem('otherAccount');
-        return;
-      }
+  async function restore(session: Session) {
+      const server = await getAccountProfile(session.token);
+      if (server.workerId !== session.workerId) throw new Error('Worker identity mismatch');
+      // A different worker's phone-local records remain in their separate previous-device area.
+      // They must never block a valid server login or be sent to this worker.
+      const ownsLocalRecords = await claimRecords(db, session);
+      const profile = restoreAuthenticatedProfile(server.profile, server.profileUpdatedAt);
+      markProfileRestored(session.token);
       await saveSession(session);
       playIntro();
-      setStep({ at: 'getting' });
       // Offline sync retries later; a revoked session instead returns to sign-in.
-      await syncNow(db);
+      if (ownsLocalRecords) await syncNow(db);
       if (useSession.getState().session?.token !== session.token) {
         setStep({ at: 'number' });
         setProblem('signInAgain');
         return;
       }
-      const { welcomed, name } = useProfile.getState();
-      if (welcomed) router.replace('/');
-      // A returning worker's answers have arrived, so the welcome questions are not needed.
-      else if (!isNew && name) endWelcome();
-      else router.replace({ pathname: '/welcome/[step]', params: { step: 'details' } });
-    });
+      setPendingRestore(null);
+      if (profile.name.trim() && profile.state && profile.occupations.length) {
+        endWelcome();
+        router.replace('/');
+      } else router.replace({ pathname: '/welcome/[step]', params: { step: profile.name.trim() && profile.state ? 'occupation' : 'details' } });
+  }
+
+  const verify = (challengeId: string) => run(async () => {
+    const { isNew: _, ...session } = await checkCode(challengeId, code);
+    setPendingRestore(session);
+    setStep({ at: 'getting' });
+    await restore(session);
+  });
 
   const alert = problem ? (
     <ThemedText role="alert" style={styles.problem}>
@@ -100,6 +106,8 @@ export function Login() {
         <View style={styles.getting} aria-live="polite">
           <ActivityIndicator size="large" color={colors.brand} />
           <ThemedText>{t('gettingRecords')}</ThemedText>
+          {alert}
+          {pendingRestore && problem ? <Button title={t('tryAgain')} onPress={() => void run(() => restore(pendingRestore))} /> : null}
         </View>
       </StackScreen>
     );

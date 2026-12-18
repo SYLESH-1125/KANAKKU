@@ -17,6 +17,8 @@ export type FinancialRow = {
   received_paise?: number;
   pending_paise?: number | null;
   deductions_paise?: number;
+  payment_methods?: string[];
+  evidence_count?: number;
   amount_paise?: number;
   category?: string;
   direction?: 'IN' | 'OUT';

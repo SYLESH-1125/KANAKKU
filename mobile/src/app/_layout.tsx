@@ -14,19 +14,22 @@ import { Stack } from 'expo-router/stack';
 import * as SplashScreen from 'expo-splash-screen';
 import { SQLiteProvider } from 'expo-sqlite';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-import { loadSession, useSession } from '@/account/session';
+import { forgetSession, getAccountProfile, hasRestoredProfile, loadSession, markProfileRestored, useSession } from '@/account/session';
+import { ApiError } from '@/api/client';
+import { Button } from '@/components/button';
 import { Intro } from '@/components/intro';
 import { useIntro } from '@/components/intro-state';
 import { PhoneFrame } from '@/components/phone-frame';
 import { RoundButton } from '@/components/round-button';
 import { StorageProblem } from '@/components/storage-problem';
+import { ThemedText } from '@/components/themed-text';
 import { migrate } from '@/db/schema';
 import { I18nProvider, useI18n } from '@/i18n';
-import { useProfile } from '@/profile/profile';
+import { endWelcome, forgetProfile, restoreAuthenticatedProfile, useProfile } from '@/profile/profile';
 import { AutoSync } from '@/sync/auto-sync';
 import { fontFamily, spacing, useColors } from '@/theme';
 
@@ -47,7 +50,10 @@ export default function RootLayout() {
   });
   // If a font fails, the phone's own font is better than a screen that never opens.
   const sessionRead = useSession(({ session }) => session !== undefined);
-  const ready = (fontsLoaded || fontError !== null) && sessionRead;
+  const session = useSession(({ session }) => session);
+  const [identityState, setIdentityState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [identityRetry, setIdentityRetry] = useState(0);
+  const ready = (fontsLoaded || fontError !== null) && sessionRead && (session === null || (session !== undefined && hasRestoredProfile(session.token) && identityState !== 'error'));
 
   const plays = useIntro((state) => state.plays);
   useEffect(() => {
@@ -55,9 +61,38 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
+    if (session === undefined) return;
+    if (session === null) return;
+    if (hasRestoredProfile(session.token)) return;
+    let active = true;
+    queueMicrotask(() => { if (active) setIdentityState('loading'); });
+    void getAccountProfile(session.token).then((server) => {
+      if (!active || useSession.getState().session?.token !== session.token || server.workerId !== session.workerId) return;
+      const profile = restoreAuthenticatedProfile(server.profile, server.profileUpdatedAt);
+      markProfileRestored(session.token);
+      if (profile.name.trim() && profile.state && profile.occupations.length) endWelcome();
+      setIdentityState('ready');
+    }).catch(async (error) => {
+      if (!active || useSession.getState().session?.token !== session.token) return;
+      if (error instanceof ApiError && error.status === 401) {
+        await forgetSession();
+        forgetProfile();
+        setIdentityState('ready');
+      } else setIdentityState('error');
+    });
+    return () => { active = false; };
+  }, [session, identityRetry]);
+
+  useEffect(() => {
     if (ready) SplashScreen.hide();
   }, [ready]);
 
+  if (identityState === 'error') return <GestureHandlerRootView style={{ flex: 1 }}><I18nProvider>
+    <View style={{ flex: 1, justifyContent: 'center', padding: spacing.lg, gap: spacing.md }}>
+      <ThemedText accessibilityRole="alert">Could not restore your account from KANAKKU. Check the server connection and try again.</ThemedText>
+      <Button title="Retry account restore" onPress={() => setIdentityRetry((value) => value + 1)} />
+    </View>
+  </I18nProvider></GestureHandlerRootView>;
   if (!ready) return null;
   return (
     <GestureHandlerRootView>
@@ -79,6 +114,8 @@ function Screens() {
   const colors = useColors();
   const { t, language } = useI18n();
   const welcomed = useProfile((profile) => profile.welcomed);
+  const session = useSession((state) => state.session);
+  const canOpenAccount = welcomed && Boolean(session);
   const entryTitle = ({ route }: { route: { params?: object } }) => {
     const { direction } = (route.params ?? {}) as { direction?: string };
     return { title: t(direction === 'OUT' ? 'moneyOut' : 'moneyIn') };
@@ -104,13 +141,13 @@ function Screens() {
               // A deep link may have no back history; use the active onboarding/Home entry.
               onPress={() => (router.canGoBack()
                 ? router.back()
-                : router.replace(welcomed ? '/' : '/welcome/hello'))}
+                : router.replace(canOpenAccount ? '/' : '/welcome/hello'))}
             />
           </View>
         ),
       })}>
       {/* A new worker sees only the welcome. Finishing it swaps in the rest of the app. */}
-      <Stack.Protected guard={!welcomed} redirectTo="(tabs)">
+      <Stack.Protected guard={!canOpenAccount} redirectTo="(tabs)">
         <Stack.Screen
           name="welcome/[step]"
           options={({ route }) => {
@@ -121,11 +158,15 @@ function Screens() {
         />
       </Stack.Protected>
       <Stack.Protected
-        guard={welcomed}
+        guard={canOpenAccount}
         redirectTo={{ name: 'welcome/[step]', params: { step: 'hello' } }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="add" options={{ headerShown: false, presentation: 'transparentModal' }} />
+        <Stack.Screen name="activity" options={{ title: 'Previous device records' }} />
+        <Stack.Screen name="profile" options={{ title: 'Profile' }} />
         <Stack.Screen name="stage1" options={{ title: t('stage1Title') }} />
         <Stack.Screen name="work/[id]" options={{ title: 'Work details' }} />
+        <Stack.Screen name="financial/[id]" options={{ title: 'Money details' }} />
         <Stack.Screen name="stage1-import" options={{ title: 'Import history' }} />
         <Stack.Screen name="stage2" options={{ title: 'Income Inbox' }} />
         <Stack.Screen name="stage2-graph" options={{ title: 'TrustGraph' }} />

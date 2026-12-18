@@ -1,5 +1,5 @@
-import { render, screen, userEvent } from '@testing-library/react-native';
-import { Linking } from 'react-native';
+import { act, render, screen, userEvent } from '@testing-library/react-native';
+import { AppState, Linking } from 'react-native';
 
 import { useSession } from '@/account/session';
 import { I18nProvider } from '@/i18n';
@@ -7,6 +7,9 @@ import { I18nProvider } from '@/i18n';
 import { WhatsAppScreen } from '.';
 
 jest.useFakeTimers();
+jest.mock('expo-router', () => ({
+  useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
+}));
 jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 64 }));
 
 type Call = { path: string; method: string; body: unknown };
@@ -18,6 +21,7 @@ beforeEach(() => {
   linked = false;
   process.env.EXPO_PUBLIC_API_URL = 'http://server.test';
   useSession.setState({ session: { token: 't', workerId: 'w', phone: '+919876543210' } });
+  Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' });
   jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   globalThis.fetch = jest.fn(async (url: string, init: RequestInit = {}) => {
     const path = url.replace('http://server.test/api/v1', '');
@@ -25,8 +29,9 @@ beforeEach(() => {
     calls.push({ path, method, body: init.body ? JSON.parse(String(init.body)) : null });
     const body =
       method === 'POST'
-        ? { code: '482913', expiresInSeconds: 600, number: '919000000000' }
-        : { available: true, linked, number: '919000000000' };
+        ? { code: '482913', expiresInSeconds: 600, number: '919000000000', intendedNumberMasked: '+91••••••3210' }
+        : { available: true, linked, number: '919000000000',
+            linkedNumberMasked: linked ? '+91••••••3210' : null, pendingNumberMasked: null, expiresAt: null };
     return { ok: true, status: method === 'DELETE' ? 204 : 200, json: async () => body };
   }) as unknown as typeof fetch;
 });
@@ -36,23 +41,43 @@ const open = () =>
     wrapper: ({ children }) => <I18nProvider initial="ta">{children}</I18nProvider>,
   });
 
-test('a code is sent from WhatsApp with the code already typed in', async () => {
+test('a code is bound to the registered sender and opens a prefilled WhatsApp message', async () => {
   const user = userEvent.setup();
   await open();
-  await user.press(await screen.findByRole('button', { name: 'குறியீடு பெறுக' }));
+  await user.press(await screen.findByRole('button', { name: 'Get linking code' }));
 
   expect(await screen.findByText('482913')).toBeOnTheScreen();
-  expect(calls.find(({ method }) => method === 'POST')?.body).toEqual({ language: 'ta' });
+  expect(calls.find(({ method }) => method === 'POST')?.body).toEqual({
+    language: 'ta', intendedNumber: null, replaceExisting: false,
+  });
 
-  await user.press(screen.getByRole('button', { name: /குறியீட்டை WhatsApp-இல் அனுப்பு/ }));
+  await user.press(screen.getByRole('button', { name: 'Open WhatsApp with message' }));
   expect(Linking.openURL).toHaveBeenCalledWith('https://wa.me/919000000000?text=LINK%20482913');
 
-  await user.press(screen.getByRole('button', { name: 'அனுப்பிவிட்டேன்' }));
-  expect(await screen.findByText(/இன்னும் இணைக்கப்படவில்லை/)).toBeOnTheScreen();
-
   linked = true;
-  await user.press(screen.getByRole('button', { name: 'அனுப்பிவிட்டேன்' }));
-  expect(await screen.findByText('உங்கள் WhatsApp இணைக்கப்பட்டது')).toBeOnTheScreen();
+  await user.press(screen.getByRole('button', { name: 'Refresh connection' }));
+  expect(await screen.findByText('Connected')).toBeOnTheScreen();
+});
+
+test('an alternate number is sent to the backend and shown only masked', async () => {
+  const user = userEvent.setup();
+  await open();
+  await user.press(await screen.findByRole('radio', { name: 'Another number I control' }));
+  await user.type(screen.getByLabelText('WhatsApp mobile number'), '9811111111');
+  await user.press(screen.getByRole('button', { name: 'Get linking code' }));
+  expect(calls.find(({ method }) => method === 'POST')?.body).toEqual({
+    language: 'ta', intendedNumber: '+919811111111', replaceExisting: false,
+  });
+  expect(await screen.findByText(/Waiting for your WhatsApp message/)).toBeOnTheScreen();
+});
+
+test('linking status refreshes automatically while the code is waiting', async () => {
+  const user = userEvent.setup();
+  await open();
+  await user.press(await screen.findByRole('button', { name: 'Get linking code' }));
+  linked = true;
+  await act(async () => { jest.advanceTimersByTime(2600); });
+  expect(await screen.findByText('Connected')).toBeOnTheScreen();
 });
 
 test('a linked number can be unlinked', async () => {
@@ -61,7 +86,7 @@ test('a linked number can be unlinked', async () => {
   await open();
   linked = false;
   await user.press(await screen.findByRole('button', { name: 'WhatsApp இணைப்பை நீக்கு' }));
-  expect(await screen.findByRole('button', { name: 'குறியீடு பெறுக' })).toBeOnTheScreen();
+  expect(await screen.findByRole('button', { name: 'Get linking code' })).toBeOnTheScreen();
   expect(calls.some(({ method }) => method === 'DELETE')).toBe(true);
 });
 
@@ -73,5 +98,5 @@ test('says so when the server has no WhatsApp yet', async () => {
   })) as unknown as typeof fetch;
   await open();
   expect(await screen.findByText(/WhatsApp இன்னும் அமைக்கப்படவில்லை/)).toBeOnTheScreen();
-  expect(screen.queryByRole('button', { name: 'குறியீடு பெறுக' })).not.toBeOnTheScreen();
+  expect(screen.queryByRole('button', { name: 'Get linking code' })).not.toBeOnTheScreen();
 });

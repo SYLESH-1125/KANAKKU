@@ -92,6 +92,7 @@ beforeEach(async () => {
   useSyncStatus.setState({ state: 'idle', lastSyncedAt: null, waiting: 0, revision: 0 });
   db = openTestDatabase();
   await migrate(db);
+  await claimRecords(db, meena);
 });
 
 test('without an account nothing is sent', async () => {
@@ -289,17 +290,13 @@ test('records of one account are never mixed into another', async () => {
   expect(await claimRecords(db, other)).toBe(false);
 });
 
-test('after the account is erased on another phone, the same number can start again here', async () => {
+test('a replacement account with the same phone cannot claim the old device records', async () => {
   await add('a');
   await claimRecords(db, meena);
   await syncNow(db);
   expect(await countWaiting(db)).toBe(0);
 
-  expect(await claimRecords(db, { ...meena, workerId: 'a new account' })).toBe(true);
-
-  mockServer.mockClear();
-  await syncNow(db);
-  expect(sent()).toMatchObject({ cursor: 0, records: [{ transaction: { id: 'a' } }] });
+  expect(await claimRecords(db, { ...meena, workerId: 'a new account' })).toBe(false);
 });
 
 test('logging out offline removes nothing', async () => {
@@ -344,7 +341,7 @@ test('deleting the account keeps the records here, ready for a new account', asy
   expect(mockServer).toHaveBeenLastCalledWith('/account', { method: 'DELETE', token: 't' });
   expect(await getRecord(db, 'a')).not.toBeNull();
   expect(await countWaiting(db)).toBe(1);
-  expect(await claimRecords(db, other)).toBe(true);
+  expect(await claimRecords(db, other)).toBe(false);
 });
 
 test('records saved before accounts existed survive the upgrade and wait to be sent', async () => {

@@ -63,3 +63,10 @@ class Profile(Model):
     repeat_customers: ShortText | None = None
     income_sources: list[ShortText] = Field(default_factory=list, max_length=20)
     privacy_read_at: ShortText | None = None
+
+
+class AccountProfile(Model):
+    worker_id: UUID
+    demo_synthetic: bool
+    profile: Profile
+    profile_updated_at: datetime | None

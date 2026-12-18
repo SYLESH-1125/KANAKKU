@@ -67,9 +67,9 @@ export function Stage2Inbox() {
   return (
     <StackScreen>
       <View style={styles.content}>
-        <ThemedText variant="title" role="heading">Income Inbox</ThemedText>
+        <ThemedText variant="title" role="heading">Inbox</ThemedText>
         <ThemedText>
-          These actions explain what information may help. Stage 1 claims stay recorded as your statements; evidence review is not a loan decision.
+          Check payments and supporting records that need your attention. Your original entries remain in your history.
         </ThemedText>
         <Button variant="secondary" title="View my TrustGraph" onPress={() => router.push('/stage2-graph')} />
         {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
@@ -78,12 +78,10 @@ export function Stage2Inbox() {
         {actions?.length === 0 ? <ThemedText>No actions need attention.</ThemedText> : null}
         {actions?.map((action) => (
           <Card key={action.id} tone={action.reason_code.includes('MISMATCH') || action.reason_code.includes('DISPUTE') ? 'yellow' : 'plain'}>
-            <ThemedText variant="bodyStrong" role="heading">{action.reason_code.replaceAll('_', ' ')}</ThemedText>
+            <ThemedText variant="bodyStrong" role="heading">Please check these details</ThemedText>
             <ThemedText>{action.explanation}</ThemedText>
-            <ThemedText variant="small">
-              {action.related_type.replaceAll('_', ' ')} · version {action.related_version} · {action.source_stage}
-            </ThemedText>
             {action.work_event_id ? <Button variant="secondary" title="Inspect affected transaction" onPress={() => router.push({ pathname: '/work/[id]', params: { id: action.work_event_id! } })} /> : null}
+            {action.work_event_id ? <Button variant="quiet" title="See supporting relationships" onPress={() => router.push({ pathname: '/stage2-graph', params: { workId: action.work_event_id! } })} /> : null}
             {action.work_event_id && (action.related_type === 'PAYMENT_CLAIM' || action.related_type === 'WORK_EVENT') ?
               <Button variant="quiet" title="Attach supporting receipt" onPress={() => router.push({ pathname: '/stage2-evidence', params: {
                 workId: action.work_event_id!, claimId: action.related_type === 'PAYMENT_CLAIM' ? action.related_id : '',

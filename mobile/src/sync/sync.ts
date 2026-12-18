@@ -55,10 +55,29 @@ export async function countWaiting(db: SQLiteDatabase): Promise<number> {
   return waiting;
 }
 
+export async function canSyncDeviceRecords(db: SQLiteDatabase, workerId: string): Promise<boolean> {
+  return (await readState(db, 'owner')) === workerId;
+}
+
+/** Save this worker's profile without uploading previous-device records owned by someone else. */
+export async function syncProfileOnly(): Promise<boolean> {
+  const session = useSession.getState().session;
+  if (!session) return false;
+  try {
+    const reply = await request<Reply>('/sync', {
+      method: 'POST', token: session.token,
+      json: { cursor: 0, records: [], profile: profileToSend() },
+    });
+    if (useSession.getState().session?.token !== session.token) return false;
+    if (reply.profile) storeProfile(reply.profile);
+    return true;
+  } catch { return false; }
+}
+
 /**
  * False when the records on this phone belong to a different number. They are never mixed. The
- * same number with a new account means the old one was erased, perhaps from another phone. The
- * records here are then sent to the new account from the beginning.
+ * A different account can still sign in; its financial API data is kept separate from these
+ * previous-device records. False tells callers to skip this device's legacy sync.
  */
 export async function claimRecords(
   db: SQLiteDatabase,
@@ -66,8 +85,11 @@ export async function claimRecords(
 ): Promise<boolean> {
   const owner = await readState(db, 'owner');
   if (owner === workerId) return true;
-  if (owner !== null && (await readState(db, 'phone')) !== phone) return false;
-  if (owner !== null) await releaseRecords(db);
+  // A different worker ID is a different account even if the phone number was later reused.
+  // Never reassign this device's existing records during login.
+  if (owner !== null) return false;
+  const existing = await db.getFirstAsync<{ n: number }>('SELECT count(*) AS n FROM transactions');
+  if ((existing?.n ?? 0) > 0) return false;
   await writeState(db, 'owner', workerId);
   await writeState(db, 'phone', phone);
   return true;
@@ -82,12 +104,19 @@ export async function releaseRecords(db: SQLiteDatabase): Promise<void> {
 }
 
 let running: Promise<boolean> | null = null;
+let runningForToken: string | null = null;
 
 /** Sends what is new here, then stores what is new there. True when both sides are the same. */
 export function syncNow(db: SQLiteDatabase): Promise<boolean> {
-  // A second call while one is running waits for that one.
-  running ??= run(db).finally(() => {
+  const session = useSession.getState().session;
+  const token = session?.token;
+  if (!token || !session) return Promise.resolve(false);
+  if (running && runningForToken === token) return running;
+  if (running) return running.then(() => syncNow(db));
+  runningForToken = token;
+  running = run(db).finally(() => {
     running = null;
+    runningForToken = null;
   });
   return running;
 }
@@ -95,6 +124,7 @@ export function syncNow(db: SQLiteDatabase): Promise<boolean> {
 async function run(db: SQLiteDatabase): Promise<boolean> {
   const { session } = useSession.getState();
   if (!session) return false;
+  if ((await readState(db, 'owner')) !== session.workerId) return false;
   useSyncStatus.setState({ state: 'syncing' });
   try {
     let more = true;
@@ -105,7 +135,7 @@ async function run(db: SQLiteDatabase): Promise<boolean> {
   } catch (error) {
     await countWaiting(db).catch(() => {});
     if (error instanceof ApiError && error.status === 401) await forgetSession();
-    const offline = error instanceof ApiError && error.code === 'OFFLINE';
+    const offline = error instanceof ApiError && ['OFFLINE', 'BACKEND_UNREACHABLE', 'NETWORK_TIMEOUT'].includes(error.code);
     useSyncStatus.setState({ state: offline ? 'offline' : 'failed' });
     return false;
   }
@@ -132,6 +162,7 @@ async function exchange(db: SQLiteDatabase, { token }: Session): Promise<boolean
     },
     timeoutMs: 60_000,
   });
+  if (useSession.getState().session?.token !== token) throw new ApiError('SESSION_CHANGED');
 
   const stored = await inTransaction(db, async () => {
     for (const { id, mark } of queue) {

@@ -101,16 +101,84 @@ def _code_hash(key: bytes, worker: UUID, code: str) -> bytes:
     return hmac.new(key, f"whatsapp\n{worker}\n{code}".encode(), hashlib.sha256).digest()
 
 
-def new_link_code(connection: Connection, key: bytes, worker: UUID, language: str) -> str:
+def mask_number(wa_id: str) -> str:
+    return f"+{wa_id[:2]}••••••{wa_id[-4:]}"
+
+
+def link_status(connection: Connection, worker: UUID) -> tuple[str | None, str | None, datetime | None]:
+    linked = connection.execute(
+        "select wa_id from whatsapp_links where worker_id=%s", (worker,)
+    ).fetchone()
+    pending = connection.execute(
+        """select intended_wa_id,expires_at from whatsapp_link_codes
+           where worker_id=%s and expires_at>now() and attempts<%s""", (worker, CODE_TRIES)
+    ).fetchone()
+    return linked[0] if linked else None, pending[0] if pending else None, pending[1] if pending else None
+
+
+def new_link_code(
+    connection: Connection, key: bytes, worker: UUID, language: str,
+    intended_number: str | None = None, replace_existing: bool = False,
+) -> tuple[str, str]:
+    with connection.transaction():
+        intended = (intended_number or connection.execute(
+            "select phone from workers where id=%s", (worker,)
+        ).fetchone()[0]).removeprefix("+")
+        connection.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (intended,))
+        return _new_link_code_tx(connection, key, worker, language, intended_number, replace_existing)
+
+
+def _new_link_code_tx(
+    connection: Connection, key: bytes, worker: UUID, language: str,
+    intended_number: str | None, replace_existing: bool,
+) -> tuple[str, str]:
+    account = connection.execute(
+        "select phone,demo_synthetic from workers where id=%s", (worker,)
+    ).fetchone()
+    if account is None:
+        raise Problem(401, "SIGN_IN", "Sign in again.")
+    phone, demo_synthetic = account
+    intended = (intended_number or phone).removeprefix("+")
+    if demo_synthetic and intended != phone.removeprefix("+"):
+        raise Problem(403, "DEMO_LINK_RESTRICTED",
+                      "Use a private worker account for a real WhatsApp number.")
+    current = connection.execute(
+        "select wa_id from whatsapp_links where worker_id=%s", (worker,)
+    ).fetchone()
+    if current and not replace_existing:
+        raise Problem(409, "REPLACE_CONFIRMATION_REQUIRED", "Confirm replacement before linking.")
+    occupied = connection.execute(
+        "select 1 from whatsapp_links where wa_id=%s and worker_id<>%s", (intended, worker)
+    ).fetchone()
+    if occupied:
+        raise Problem(409, "NUMBER_UNAVAILABLE", "This number cannot be linked.")
+    connection.execute("delete from whatsapp_link_codes where expires_at<=now()")
+    pending_other = connection.execute(
+        "select 1 from whatsapp_link_codes where intended_wa_id=%s and worker_id<>%s",
+        (intended, worker),
+    ).fetchone()
+    if pending_other:
+        raise Problem(409, "NUMBER_UNAVAILABLE", "This number cannot be linked.")
+    recent = connection.execute(
+        "select 1 from whatsapp_link_codes where worker_id=%s and created_at>now()-interval '15 seconds'",
+        (worker,),
+    ).fetchone()
+    if recent:
+        raise Problem(429, "LINK_TOO_SOON", "Wait before requesting another code.")
     code = f"{secrets.randbelow(1_000_000):06d}"
     connection.execute(
-        """insert into whatsapp_link_codes (worker_id, code_hash, language, expires_at)
-           values (%s, %s, %s, now() + %s)
+        """insert into whatsapp_link_codes (worker_id, code_hash, language, intended_wa_id, expires_at)
+           values (%s, %s, %s, %s, now() + %s)
            on conflict (worker_id) do update set code_hash = excluded.code_hash,
-             language = excluded.language, attempts = 0, expires_at = excluded.expires_at""",
-        (worker, _code_hash(key, worker, code), language, CODE_LIFE),
+             language = excluded.language, intended_wa_id = excluded.intended_wa_id,
+             attempts = 0, expires_at = excluded.expires_at, created_at = now()""",
+        (worker, _code_hash(key, worker, code), language, intended, CODE_LIFE),
     )
-    return code
+    return code, intended
+
+
+def cancel_link_code(connection: Connection, worker: UUID) -> None:
+    connection.execute("delete from whatsapp_link_codes where worker_id=%s", (worker,))
 
 
 def is_linked(connection: Connection, worker: UUID) -> bool:
@@ -120,6 +188,7 @@ def is_linked(connection: Connection, worker: UUID) -> bool:
 
 def unlink(connection: Connection, worker: UUID) -> None:
     with connection.transaction():
+        cancel_link_code(connection, worker)
         connection.execute("delete from whatsapp_links where worker_id = %s", (worker,))
         connection.execute(
             """update whatsapp_drafts set status = 'DROPPED', updated_at = now()
@@ -130,14 +199,14 @@ def unlink(connection: Connection, worker: UUID) -> None:
 
 def _try_link(connection: Connection, key: bytes, wa_id: str, code: str) -> str | None:
     """The language of the newly linked account, or None. The code must come from the account's
-    own number, so another person's code is useless on this phone."""
+    selected number, so another person's code is useless on this phone."""
     with connection.transaction():
+        connection.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))", (wa_id,))
         row = connection.execute(
             """select c.worker_id, c.code_hash, c.language from whatsapp_link_codes c
-               join workers w on w.id = c.worker_id
-               where w.phone = %s and c.expires_at > now() and c.attempts < %s
+               where c.intended_wa_id = %s and c.expires_at > now() and c.attempts < %s
                for update of c""",
-            (f"+{wa_id}", CODE_TRIES),
+            (wa_id, CODE_TRIES),
         ).fetchone()
         if row is None:
             return None
@@ -148,10 +217,24 @@ def _try_link(connection: Connection, key: bytes, wa_id: str, code: str) -> str 
                 (worker,),
             )
             return None
+        other = connection.execute(
+            "select 1 from whatsapp_links where wa_id=%s and worker_id<>%s", (wa_id, worker)
+        ).fetchone()
+        if other:
+            return None
+        old = connection.execute(
+            "select wa_id from whatsapp_links where worker_id=%s", (worker,)
+        ).fetchone()
+        if old and old[0] != wa_id:
+            connection.execute(
+                """update whatsapp_drafts set status='DROPPED',updated_at=now()
+                   where worker_id=%s and status='OPEN'""", (worker,)
+            )
         connection.execute("delete from whatsapp_link_codes where worker_id = %s", (worker,))
         connection.execute(
             """insert into whatsapp_links (worker_id, wa_id, language) values (%s, %s, %s)
-               on conflict (worker_id) do update set language = excluded.language,
+               on conflict (worker_id) do update set wa_id = excluded.wa_id,
+                 language = excluded.language,
                  linked_at = now()""",
             (worker, wa_id, language),
         )
@@ -235,7 +318,8 @@ class Context:
         return words.get(name, TEXTS["en"][name]).format(**values)
 
     def say(self, *names: str) -> None:
-        self.sender.send(_text(self.wa_id, "\n\n".join(self.text(name) for name in names)))
+        if self.sender.send(_text(self.wa_id, "\n\n".join(self.text(name) for name in names))) is False:
+            raise RuntimeError("WHATSAPP_REPLY_REJECTED")
 
 
 def handle(

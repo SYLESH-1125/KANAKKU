@@ -51,6 +51,16 @@ class Settings(BaseSettings):
     ai_timeout_seconds: int = Field(default=60, ge=1, le=180)
     demo_mode: bool = False
     enable_stage2_worker: bool = True
+    # Comma-separated web origins. Production has no cross-origin access unless explicitly set.
+    cors_origins: str = ""
+
+    @property
+    def browser_origins(self) -> list[str]:
+        configured = [item.strip().rstrip("/") for item in self.cors_origins.split(",") if item.strip()]
+        if not self.is_development:
+            return configured
+        local = [f"http://{host}:{port}" for host in ("localhost", "127.0.0.1") for port in (8081, 8082)]
+        return list(dict.fromkeys([*local, *configured]))
 
     # WhatsApp Business Platform (Meta Cloud API). All empty means WhatsApp is switched off.
     # Each also answers to the name Meta's own guides use, e.g. WHATSAPP_ACCESS_TOKEN.

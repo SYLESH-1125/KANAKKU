@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Pressable, Share, TextInput, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
@@ -91,16 +91,20 @@ export function TrustGraphScreen() {
     }
   }, [changeScope, loadGraph, scope, token, workId]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     if (!token) return;
     let active = true;
+    setGraph(null);
+    setSelected(null);
     void getTrustGraphWork(token).then(async (rows) => {
       if (!active) return;
       setWorks(rows);
       const firstId = rows.find((row) => row.work_event_id === requestedWorkId)?.work_event_id ?? rows[0]?.work_event_id ?? '';
       setWorkId(firstId);
-      if (firstId) {
-        const result = await getTrustGraph(token, firstId);
+      if (firstId || scope !== 'transaction') {
+        const result = scope === 'worker' ? await getWorkerTrustGraph(token)
+          : scope === 'household' ? await getHouseholdTrustGraph(token)
+          : await getTrustGraph(token, firstId);
         if (active) {
           setGraph(result);
           setSelected(result.nodes[0] ?? null);
@@ -110,7 +114,7 @@ export function TrustGraphScreen() {
       if (active) setProblem('Could not load saved work assessments. Your financial records are unchanged.');
     });
     return () => { active = false; };
-  }, [requestedWorkId, token]);
+  }, [requestedWorkId, scope, token]));
 
   const selectedEdges = graph?.edges.filter((edge) => edge.from_id === selected?.id || edge.to_id === selected?.id) ?? [];
   const matchedIdentity = selected?.type === 'SOURCE_OBSERVATION' && selected.label.startsWith('CSV')
@@ -153,13 +157,13 @@ export function TrustGraphScreen() {
     <StackScreen>
       <View style={styles.content}>
         <ThemedText variant="title" role="heading">TrustGraph</ThemedText>
-        <ThemedText>Relationships built from your saved claims and Stage 2 observations. This is an evidence review, not an income certification.</ThemedText>
+        <ThemedText>See how your work, payments and supporting records connect. This review does not certify income.</ThemedText>
         {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
         {!token ? <ThemedText>Sign in to view your saved records.</ThemedText> : null}
         {token && !busy && works.length === 0 ? <ThemedText>No assessed work records are available yet.</ThemedText> : null}
         <View style={styles.scopes}>
           <Button variant="secondary" title="Transaction" onPress={() => void changeScope('transaction')} />
-          <Button variant="secondary" title="Worker" onPress={() => void changeScope('worker')} />
+          <Button variant="secondary" title="My income" onPress={() => void changeScope('worker')} />
           <Button variant="secondary" title="Household" onPress={() => void changeScope('household')} />
         </View>
         {scope === 'transaction' ? <View style={styles.works}>
@@ -200,7 +204,7 @@ export function TrustGraphScreen() {
                 <ThemedText variant="bodyStrong">Selected record</ThemedText>
                 <ThemedText>{selected.label}</ThemedText>
                 {selected.detail ? <ThemedText>{selected.detail}</ThemedText> : null}
-                <ThemedText variant="small">ID {selected.id}</ThemedText>
+                {scope === 'transaction' ? <Button variant="quiet" title="View this transaction" onPress={() => router.push({ pathname: '/work/[id]', params: { id: workId } })} /> : null}
                 {selectedEdges.length ? selectedEdges.map((edge, index) => (
                   <View key={`${edge.from_id}-${edge.relationship}-${index}`} style={styles.edge}>
                     <ThemedText variant="small">{edge.relationship.replaceAll('_', ' ')} · {edge.status ?? 'recorded'}</ThemedText>

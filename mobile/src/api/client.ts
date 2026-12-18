@@ -37,7 +37,7 @@ async function send(path: string, options: Options): Promise<Response> {
       signal: timer.signal,
     });
   } catch {
-    throw new ApiError('OFFLINE');
+    throw new ApiError(timer.signal.aborted ? 'NETWORK_TIMEOUT' : 'BACKEND_UNREACHABLE');
   } finally {
     clearTimeout(timeout);
   }
@@ -45,7 +45,8 @@ async function send(path: string, options: Options): Promise<Response> {
   const body = await response.json().catch(() => null);
   const code: unknown = body?.error?.code;
   // The development address answers for a server that is switched off.
-  if (code === 'SERVER_OFFLINE') throw new ApiError('OFFLINE');
+  if (code === 'SERVER_OFFLINE') throw new ApiError('BACKEND_UNREACHABLE');
+  if (response.status === 404 && path.startsWith('/auth/')) throw new ApiError('API_NOT_FOUND', 404);
   throw new ApiError(typeof code === 'string' ? code : 'SERVER', response.status);
 }
 

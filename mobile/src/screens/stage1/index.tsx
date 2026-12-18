@@ -79,6 +79,7 @@ export function Stage1Capture() {
   const [services, setServices] = useState<WorkerService[]>([]);
   const [occupation, setOccupation] = useState('TAILOR');
   const [streamLabel, setStreamLabel] = useState('');
+  const [showNewStream, setShowNewStream] = useState(false);
   const [streamId, setStreamId] = useState('');
   const [serviceId, setServiceId] = useState('');
   const [serviceName, setServiceName] = useState('');
@@ -248,7 +249,7 @@ export function Stage1Capture() {
   }
 
   async function saveClaim() {
-    if (!token || !canSave) return;
+    if (!token || !canSave || result || busy) return;
     setBusy(true);
     setProblem('');
     setResult(null);
@@ -272,6 +273,23 @@ export function Stage1Capture() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function startAnotherWork() {
+    setResult(null);
+    setEvidenceResult(null);
+    setConfirmationUrl('');
+    setVoiceDraft(null);
+    setVoiceReviewed(false);
+    setServiceId('');
+    setServiceName('');
+    setCustomer('');
+    setQuantity('');
+    setAgreed('');
+    setPayments([{ id: Crypto.randomUUID(), method: 'CASH', amount: '' }]);
+    setWorkDate('');
+    setDueDate('');
+    setProblem('');
   }
 
   function useVoiceDraft(transcript: string, interpretation: InterpretTextResponse) {
@@ -418,6 +436,7 @@ export function Stage1Capture() {
   return (
     <StackScreen>
       <DemoDataNotice />
+      {!result ? <>
       <ThemedText>{t('stage1Intro')}</ThemedText>
       {streamId ? <VoiceCapture token={token} language={language} incomeStreamId={streamId} onUseDraft={useVoiceDraft} /> : null}
       <Button variant="secondary" title="Record an expense or money movement" onPress={() => router.push('/stage1-other')} />
@@ -433,6 +452,8 @@ export function Stage1Capture() {
       ) : (
         <ThemedText>{t('stage1NoStreams')}</ThemedText>
       )}
+      {streams.length > 0 ? <Button variant="quiet" title={showNewStream ? 'Use an existing occupation' : 'Add another occupation'} onPress={() => setShowNewStream((value) => !value)} /> : null}
+      {showNewStream || streams.length === 0 ? <>
       {templates.length > 0 ? (
         <Chips
           label={t('stage1Occupation')}
@@ -446,6 +467,7 @@ export function Stage1Capture() {
       ) : null}
       <Field label={t('stage1StreamName')} value={streamLabel} onChangeText={setStreamLabel} maxLength={80} />
       <Button title={t('stage1CreateStream')} onPress={addStream} loading={busy} disabled={!streamLabel.trim()} />
+      </> : null}
 
       {streamId ? (
         <>
@@ -508,19 +530,23 @@ export function Stage1Capture() {
           <Button title={t('stage1SaveClaim')} onPress={saveClaim} loading={busy} disabled={!canSave} />
         </>
       ) : null}
+      </> : null}
 
       {result ? (
         <View style={styles.summary}>
           <ThemedText variant="bodyStrong">{t('stage1Saved')}</ThemedText>
+          {amountPaise(agreed) ? <ThemedText>Work value: ₹{agreed}</ThemedText> : null}
           <ThemedText>{`${t('stage1Received')}: ₹${(result.reportedReceivedPaise / 100).toFixed(2)}`}</ThemedText>
           {result.outstandingPaise !== null ? <ThemedText>{`${t('stage1Outstanding')}: ₹${(result.outstandingPaise / 100).toFixed(2)}`}</ThemedText> : null}
           <ThemedText>{t('stage1NotVerified')}</ThemedText>
           <ThemedText variant="small">Work saved. Supporting records are being checked separately.</ThemedText>
           <Button variant="secondary" title="View TrustGraph" onPress={() => router.push({ pathname: '/stage2-graph', params: { workId: result.workEventId } })} />
           <Button title="View saved transaction" onPress={() => router.push({ pathname: '/work/[id]', params: { id: result.workEventId } })} />
+          <Button variant="quiet" title="Back to Home" onPress={() => router.replace('/')} />
+          <Button variant="secondary" title="Record another work" onPress={startAnotherWork} />
           <Button variant="quiet" title="Open Income Inbox" onPress={() => router.push('/stage2')} />
           {evidenceResult ? (
-            <ThemedText>{`${t('stage1EvidenceAttached')} · ${evidenceResult.outboxEventId}`}</ThemedText>
+            <ThemedText>{t('stage1EvidenceAttached')}</ThemedText>
           ) : (
             <Button variant="secondary" title={t('stage1AttachEvidence')} onPress={chooseEvidence} loading={busy} />
           )}
@@ -540,10 +566,10 @@ export function Stage1Capture() {
         </View>
       ) : null}
       {problem ? <ThemedText role="alert">{problem}</ThemedText> : null}
-      <ThemedText variant="heading">{t('stage1Inbox')}</ThemedText>
+      {queue.length ? <ThemedText variant="heading">Saved on this device</ThemedText> : null}
       {queue.map((row) => (
         <ThemedText key={row.client_request_id} variant="small">
-          {`${row.state} · ${row.server_work_event_id ?? row.client_request_id}`}
+          {row.state === 'SYNCED' ? 'Saved to the server' : row.state === 'FAILED' ? 'Could not sync yet. Retry when connected.' : 'Waiting to sync'}
         </ThemedText>
       ))}
       {queue.some((row) => row.state !== 'SYNCED') ? (
@@ -577,7 +603,7 @@ export function Stage1Capture() {
           ) : (
             <Button variant="secondary" title="Record later payment" onPress={() => setSettleWorkId(item.workEventId)} />
           )}
-          <ThemedText variant="small">Reported claim · awaiting Stage 2 assessment</ThemedText>
+          <ThemedText variant="small">Your reported payment · supporting records checked separately</ThemedText>
         </View>
       ))}
     </StackScreen>

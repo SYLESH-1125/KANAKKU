@@ -74,16 +74,17 @@ async function follow(view: { unmount: () => Promise<void> | void }, how: 'push'
   return open(<Setup />, target.params);
 }
 
-test('a new worker can go through every step of setup, and the answers are kept', async () => {
+test('new worker reaches phone verification before essential setup, then keeps their answers', async () => {
   const user = userEvent.setup();
   let view = await open(<Setup />);
   await press('Get started');
   view = await follow(view, 'push');
   await press('Next');
   view = await follow(view, 'push');
-  expect(screen.getByText('Your work deserves financial recognition')).toBeOnTheScreen();
-  await press('Continue without an account');
-  view = await follow(view, 'push');
+  expect(mockRouter.push).toHaveBeenCalledWith({ pathname: '/welcome/[step]', params: { step: 'login' } });
+  await view.unmount();
+  // The phone/OTP screen is covered by its own tests; continue after authorized sign-in.
+  view = await open(<Setup />, { step: 'details' });
 
   await user.type(screen.getByLabelText('Your name'), 'Meena');
   await user.type(screen.getByLabelText('State'), 'tamil');
@@ -94,16 +95,6 @@ test('a new worker can go through every step of setup, and the answers are kept'
   await press('Dairy worker', 'checkbox');
   await press('Next');
   view = await follow(view, 'push');
-  for (const answer of ['5 to 10 years', 'At home', 'Some seasons', 'Every week', 'Yes']) {
-    await press(answer, 'radio');
-  }
-  await press('Next');
-  view = await follow(view, 'push');
-  await press('Cash', 'checkbox');
-  await press('Next');
-  view = await follow(view, 'push');
-  await press('I understand');
-  view = await follow(view, 'push');
   await press('Go to Home');
 
   expect(useProfile.getState()).toMatchObject({
@@ -111,12 +102,8 @@ test('a new worker can go through every step of setup, and the answers are kept'
     name: 'Meena',
     state: 'Tamil Nadu',
     occupations: ['TAILOR', 'DAIRY'],
-    earnings: 'SEASONAL',
-    incomeSources: ['CASH'],
   });
   await view.unmount();
-  await open(<ProfileHome />);
-  expect(screen.getByText('Your profile is complete')).toBeOnTheScreen();
 });
 
 test('a step with something missing says so and does not move on', async () => {
@@ -127,21 +114,14 @@ test('a step with something missing says so and does not move on', async () => {
   expect(mockRouter.push).not.toHaveBeenCalled();
 });
 
-test('setup can be left at any step, and Home continues from the first missing part', async () => {
+test('initial occupation cannot be skipped before the first financial entry', async () => {
   updateProfile({ name: 'Meena', state: 'Tamil Nadu' });
   const setup = await open(<Setup />, { step: 'occupation' });
-  await press('Do this later');
-  expect(useProfile.getState().welcomed).toBe(true);
+  expect(screen.queryByRole('button', { name: 'Do this later' })).toBeNull();
+  await press('Next');
+  expect(mockRouter.push).not.toHaveBeenCalled();
+  expect(useProfile.getState().welcomed).toBe(false);
   await setup.unmount();
-
-  await open(<Home />);
-  expect(await screen.findByText('Hello, Meena 👋')).toBeOnTheScreen();
-  expect(screen.getByText('Profile 20% complete')).toBeOnTheScreen();
-  await press('Continue setup');
-  expect(mockRouter.push).toHaveBeenCalledWith({
-    pathname: '/setup/[step]',
-    params: { step: 'occupation' },
-  });
 });
 
 test('after filling one missing part, the next missing part opens', async () => {

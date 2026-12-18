@@ -286,11 +286,38 @@ def repair_arun_platform_gross(connection) -> str:
     return "Corrected synthetic Arun work value to INR 4,300 gross; INR 4,000 reported receipt and INR 300 deductions preserved with revision and Stage 2 event."
 
 
+def repair_demo_profiles(connection) -> int:
+    """Restore only the three tagged synthetic identities; preserve every financial row."""
+    expected = {
+        "+919000000001": ("Meena", ["TAILOR", "TUTOR"]),
+        "+919000000002": ("Arun", ["DELIVERY"]),
+        "+919000000003": ("Ramesh", ["DAIRY"]),
+    }
+    changed = 0
+    for phone, (name, occupations) in expected.items():
+        row = connection.execute(
+            "select id,profile from workers where phone=%s and demo_synthetic=true", (phone,)
+        ).fetchone()
+        if row is None:
+            continue
+        worker, original = row
+        profile = {**original, "name": name, "state": "Tamil Nadu", "occupations": occupations}
+        if profile == original:
+            continue
+        connection.execute(
+            "update workers set profile=%s,profile_updated_at=now() where id=%s and demo_synthetic=true",
+            (Jsonb(profile), worker),
+        )
+        changed += 1
+    return changed
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--reset", action="store_true", help="delete only explicitly tagged synthetic demo workers, then seed again")
     parser.add_argument("--repair-arun-platform-gross", action="store_true", help="version and correct only the known synthetic Arun platform fixture")
     parser.add_argument("--enrich", action="store_true", help="idempotently add synthetic receipt and bank observations without changing financial totals")
+    parser.add_argument("--repair-profiles", action="store_true", help="restore only the three synthetic worker names and occupations")
     args = parser.parse_args()
     settings = get_settings()
     if not settings.demo_enabled:
@@ -299,6 +326,9 @@ def main() -> None:
     with open_pool(settings) as pool, pool.connection() as connection:
         # Match the application connection contract: service calls own their transactions.
         connection.autocommit = True
+        if args.repair_profiles:
+            print(f"Restored {repair_demo_profiles(connection)} synthetic profiles; financial records unchanged.")
+            raise SystemExit(0)
         if args.repair_arun_platform_gross:
             if not settings.demo_enabled:
                 raise SystemExit("Refusing repair: enable demo mode with the private development database.")

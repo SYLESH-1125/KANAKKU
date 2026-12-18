@@ -16,7 +16,14 @@ type State = {
 
 export const useSession = create<State>()(() => ({ session: undefined }));
 
+// Login has already fetched the server profile before publishing its session. Startup sessions
+// have no marker and must be revalidated before any authenticated route is rendered.
+let restoredProfileToken: string | null = null;
+export const markProfileRestored = (token: string) => { restoredProfileToken = token; };
+export const hasRestoredProfile = (token: string) => restoredProfileToken === token;
+
 export async function loadSession(): Promise<void> {
+  restoredProfileToken = null;
   try {
     const stored = await readStored();
     useSession.setState({ session: stored ? (JSON.parse(stored) as Session) : null });
@@ -32,6 +39,7 @@ export async function saveSession(session: Session): Promise<void> {
 
 /** Forgets the session on this phone. Records are not touched. */
 export async function forgetSession(): Promise<void> {
+  restoredProfileToken = null;
   await clearStored();
   useSession.setState({ session: null });
 }
@@ -52,3 +60,18 @@ export const endSession = (token: string) =>
 
 export const eraseAccount = (token: string) =>
   request<void>('/account', { method: 'DELETE', token });
+
+export type AccountProfile = {
+  workerId: string;
+  demoSynthetic: boolean;
+  profileUpdatedAt: string | null;
+  profile: {
+    name: string; birthYear: string; state: string; district: string; place: string;
+    occupations: string[]; experience: string | null; workplace: string | null;
+    earnings: string | null; orders: string | null; repeatCustomers: string | null;
+    incomeSources: string[]; privacyReadAt: string | null;
+  };
+};
+
+export const getAccountProfile = (token: string) =>
+  request<AccountProfile>('/account/profile', { token });

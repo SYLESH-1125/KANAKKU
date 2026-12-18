@@ -32,7 +32,7 @@ For this workspace, use the supplied Python 3.13.17 and the project's already in
 The script checks for a running server and uses the correct package order. The equivalent manual command is:
 
 ```powershell
-$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path + ';' + (Resolve-Path .tools\site-packages).Path
+$env:PYTHONPATH = (Resolve-Path .venv\Lib\site-packages).Path
 ..\.tools\python313\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
@@ -57,7 +57,7 @@ npm ci
 npx expo start
 ```
 
-Scan the QR code with Expo Go on the phone. The app uses Expo's LAN hostname with FastAPI port `8000` by default (not Metro's port). Set `EXPO_PUBLIC_API_URL` if using a different backend host, or `EXPO_PUBLIC_API_PORT` if using a different API port. Customer links also need a LAN-reachable URL; `localhost` will not work on a second phone.
+Scan the QR code with Expo Go on the phone. The app uses Expo's LAN hostname with FastAPI port `8000` by default (not Metro's port). Expo web uses the browser hostname with FastAPI port `8000`, so `http://localhost:8082` calls `http://localhost:8000/api/v1`. Set `EXPO_PUBLIC_API_URL` if using a different backend host, or `EXPO_PUBLIC_API_PORT` if using a different API port. For a LAN-hosted web page, set `KANAKKU_CORS_ORIGINS` to its exact origin before starting FastAPI. Customer links also need a LAN-reachable URL; `localhost` will not work on a second phone.
 
 On a fresh phone, `/` opens the welcome flow. After the worker finishes or skips onboarding, it opens Home. Sign-in starts from the welcome flow or Profile; a returning worker goes to Home, while a new worker continues setup. Interrupted legacy-record sync retains local records and retries separately. Stage 1 capture, Income Inbox and TrustGraph require a valid server session. A link to a protected page before onboarding returns to the welcome screen.
 

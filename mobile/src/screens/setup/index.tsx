@@ -1,9 +1,12 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
 import { useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/button';
+import { useSession } from '@/account/session';
+import { canSyncDeviceRecords, syncNow, syncProfileOnly } from '@/sync/sync';
 import { Card } from '@/components/card';
 import { Character, Sparks } from '@/components/character';
 import { Choices } from '@/components/choices';
@@ -64,11 +67,15 @@ export function Setup() {
   const styles = useStyles();
   const { t } = useI18n();
   const router = useRouter();
+  const db = useSQLiteContext();
+  const session = useSession((state) => state.session);
   const insets = useSafeAreaInsets();
   const profile = useProfile();
   const params = useLocalSearchParams<{ step?: string; only?: string }>();
   const step: Step = isStep(params.step) ? params.step : 'hello';
   const [tried, setTried] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const [finishProblem, setFinishProblem] = useState(false);
   const isNew = !profile.welcomed;
 
   function next() {
@@ -78,6 +85,18 @@ export function Setup() {
     }
     // Read from the store: the privacy step has only just been saved.
     if (step === 'privacy') updateProfile({ privacyReadAt: new Date().toISOString() });
+    if (isNew && step === 'language') {
+      router.push({ pathname: '/welcome/[step]', params: { step: 'login' } });
+      return;
+    }
+    if (isNew && step === 'details') {
+      router.push({ pathname: '/welcome/[step]', params: { step: 'occupation' } });
+      return;
+    }
+    if (isNew && step === 'occupation') {
+      router.push({ pathname: '/welcome/[step]', params: { step: 'ready' } });
+      return;
+    }
     if (isNew) {
       const following = steps[steps.indexOf(step) + 1];
       router.push({ pathname: '/welcome/[step]', params: { step: following } });
@@ -93,7 +112,17 @@ export function Setup() {
   }
 
   // The welcome screens close by themselves once this is saved. Home opens with the tour.
-  function finish() {
+  async function finish() {
+    if (finishing) return;
+    if (session) {
+      setFinishing(true);
+      const saved = await (await canSyncDeviceRecords(db, session.workerId) ? syncNow(db) : syncProfileOnly());
+      setFinishing(false);
+      if (!saved || useSession.getState().session?.token !== session.token) {
+        setFinishProblem(true);
+        return;
+      }
+    }
     endWelcome();
     startTour();
   }
@@ -145,7 +174,8 @@ export function Setup() {
           </ThemedText>
           <ThemedText style={styles.centred}>{t('readyHint')}</ThemedText>
         </View>
-        <Button title={t('goHome')} onPress={finish} />
+        {finishProblem ? <ThemedText accessibilityRole="alert">Your profile has not finished saving. Check the connection and try again.</ThemedText> : null}
+        <Button title={t('goHome')} onPress={() => void finish()} loading={finishing} />
       </StackScreen>
     );
   }
@@ -185,8 +215,8 @@ export function Setup() {
           title={t(nextLabel(step, isNew))}
           onPress={next}
         />
-        {isNew && isSection(step) ? (
-          <Button variant="quiet" title={t('later')} onPress={finish} />
+        {isNew && isSection(step) && step !== 'details' && step !== 'occupation' ? (
+          <Button variant="quiet" title={t('later')} onPress={() => void finish()} loading={finishing} />
         ) : null}
       </View>
     </StackScreen>

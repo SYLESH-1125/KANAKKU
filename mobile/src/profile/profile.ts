@@ -106,6 +106,13 @@ export function storeProfile({ data, updatedAt }: ProfileCopy): void {
   if (checked.success) useProfile.setState(checked.data);
 }
 
+/** Replace device profile with the authenticated worker's server identity before synchronization. */
+export function restoreAuthenticatedProfile(data: unknown, updatedAt: string | null): Profile {
+  const checked = shape.parse({ ...emptyProfile, ...(typeof data === 'object' && data !== null ? data : {}), updatedAt, welcomed: false });
+  useProfile.setState(checked);
+  return checked;
+}
+
 export function forgetProfile(): void {
   // The name typed in the first version of the app must not come back for the next person.
   saveSetting('workerName', '');

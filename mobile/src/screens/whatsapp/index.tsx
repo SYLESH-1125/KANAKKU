@@ -1,199 +1,170 @@
-import { useEffect, useState } from 'react';
-import { Linking } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState, Linking, View } from 'react-native';
 
+import { useSession } from '@/account/session';
 import { ApiError } from '@/api/client';
 import {
-  chatLink,
-  type LinkCode,
-  newLinkCode,
-  unlinkWhatsApp,
-  whatsAppState,
-  type WhatsAppState,
+  cancelLinkCode, chatLink, type LinkCode, newLinkCode, unlinkWhatsApp,
+  whatsAppState, type WhatsAppState,
 } from '@/api/whatsapp';
-import { useSession } from '@/account/session';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
+import { Choices } from '@/components/choices';
+import { Field } from '@/components/field';
 import { StackScreen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { useI18n } from '@/i18n';
-import { makeStyles, spacing } from '@/theme';
+import { spacing } from '@/theme';
+import { parsePhone } from '@/utils/phone';
 
-type Problem = 'offline' | 'signIn' | null;
+const safeNumber = (phone: string) => `+91 •••••• ${phone.slice(-4)}`;
 
-/** Links the worker's own WhatsApp number, so payments can be sent to KANAKKU as messages. */
+/** Ownership is proved only by a signed inbound Meta message from the selected number. */
 export function WhatsAppScreen() {
-  const styles = useStyles();
-  const { t, language } = useI18n();
   const session = useSession((state) => state.session);
+  const { t, language } = useI18n();
   const [state, setState] = useState<WhatsAppState>();
   const [code, setCode] = useState<LinkCode>();
-  const [problem, setProblem] = useState<Problem>(null);
+  const [expiresAt, setExpiresAt] = useState(0);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [choice, setChoice] = useState<'registered' | 'another'>('registered');
+  const [another, setAnother] = useState('');
+  const [replacing, setReplacing] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
-  const [notYet, setNotYet] = useState(false);
+  const token = session?.token;
+  const chosenNumber = choice === 'registered' ? session?.phone : parsePhone(another);
 
-  const [attempt, setAttempt] = useState(0);
+  const describeError = (error: unknown) => {
+    if (!(error instanceof ApiError)) return 'Could not reach the backend. Try again.';
+    if (error.code === 'DEMO_LINK_RESTRICTED') return 'Real WhatsApp numbers need a private worker account. Demo accounts are shared.';
+    if (error.code === 'LINK_TOO_SOON') return 'Wait a moment before requesting another code.';
+    if (error.code === 'REPLACE_CONFIRMATION_REQUIRED') return 'Confirm that you want to replace the current connection.';
+    if (error.code === 'NUMBER_UNAVAILABLE') return 'This number cannot be connected. Check the number or use another.';
+    if (error.status === 401) return 'Sign in again to connect WhatsApp.';
+    return 'Could not complete the request. Check the backend and try again.';
+  };
 
-  const failed = (error: unknown) =>
-    setProblem(error instanceof ApiError && error.status === 401 ? 'signIn' : 'offline');
+  const refresh = useCallback(async () => {
+    if (!token) return;
+    try {
+      const next = await whatsAppState(token);
+      if (useSession.getState().session?.token !== token) return;
+      setState(next);
+      if (next.linked && (!code || next.linkedNumberMasked === code.intendedNumberMasked)) {
+        setCode(undefined);
+        setReplacing(false);
+      }
+      setProblem(null);
+    } catch (error) {
+      if (useSession.getState().session?.token === token) setProblem(describeError(error));
+    }
+  }, [token, code]);
+
+  useFocusEffect(useCallback(() => {
+    void refresh();
+    return () => {};
+  }, [refresh]));
 
   useEffect(() => {
-    if (!session) return;
-    let current = true;
-    whatsAppState(session.token).then(
-      (now) => {
-        if (!current) return;
-        setState(now);
-        setProblem(null);
-      },
-      (error: unknown) => {
-        if (current) failed(error);
+    if (!code || !token) return;
+    const tick = () => {
+      if (AppState.currentState !== 'active') return;
+      const remaining = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+      setSecondsLeft(remaining);
+      if (remaining === 0) {
+        setCode(undefined);
+        setProblem('The code expired. Request a new one.');
       }
-    );
-    return () => {
-      current = false;
     };
-  }, [session, attempt]);
+    const clock = setInterval(tick, 1000);
+    const poll = setInterval(() => {
+      if (AppState.currentState === 'active') void refresh();
+    }, 2500);
+    const foreground = AppState.addEventListener('change', (next) => {
+      if (next === 'active') { tick(); void refresh(); }
+    });
+    return () => { clearInterval(clock); clearInterval(poll); foreground.remove(); };
+  }, [code, token, expiresAt, refresh]);
 
-  async function check() {
-    if (!session) return;
+  async function start() {
+    if (!token || !chosenNumber) return;
+    setWorking(true);
+    setProblem(null);
     try {
-      const now = await whatsAppState(session.token);
-      setState(now);
-      return now;
+      const next = await newLinkCode(token, language, choice === 'another' ? chosenNumber : undefined, replacing);
+      if (useSession.getState().session?.token !== token) return;
+      setCode(next);
+      setExpiresAt(Date.now() + next.expiresInSeconds * 1000);
+      setSecondsLeft(next.expiresInSeconds);
     } catch (error) {
-      failed(error);
-    }
+      setProblem(describeError(error));
+    } finally { setWorking(false); }
   }
 
-  async function getCode() {
-    if (!session) return;
-    setWorking(true);
-    try {
-      setCode(await newLinkCode(session.token, language));
-      setNotYet(false);
-    } catch {
-      setProblem('offline');
-    } finally {
-      setWorking(false);
-    }
-  }
-
-  async function checkSent() {
-    setWorking(true);
-    const now = await check();
-    setWorking(false);
-    if (now?.linked) setCode(undefined);
-    else setNotYet(true);
+  async function cancel() {
+    if (token) await cancelLinkCode(token).catch(() => {});
+    setCode(undefined);
+    setProblem(null);
+    await refresh();
   }
 
   async function unlink() {
-    if (!session) return;
+    if (!token) return;
     setWorking(true);
     try {
-      await unlinkWhatsApp(session.token);
-      await check();
-    } catch {
-      setProblem('offline');
-    } finally {
-      setWorking(false);
-    }
+      await unlinkWhatsApp(token);
+      setCode(undefined);
+      await refresh();
+    } catch (error) { setProblem(describeError(error)); }
+    finally { setWorking(false); }
   }
 
-  const shown: Problem = session === null ? 'signIn' : problem;
-  if (shown) {
-    return (
-      <StackScreen>
-        <ThemedText>{t(shown === 'signIn' ? 'whatsappSignIn' : 'offline')}</ThemedText>
-        {shown === 'offline' ? (
-          <Button
-            variant="secondary"
-            title={t('tryAgain')}
-            onPress={() => setAttempt((n) => n + 1)}
-          />
-        ) : null}
-      </StackScreen>
-    );
-  }
-  if (!state) return <StackScreen>{null}</StackScreen>;
+  if (!session) return <StackScreen><ThemedText>{t('whatsappSignIn')}</ThemedText></StackScreen>;
+  if (!state) return <StackScreen><ThemedText>Checking WhatsApp connection…</ThemedText>
+    {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
+    <Button title="Retry" onPress={() => void refresh()} /></StackScreen>;
 
-  return (
-    <StackScreen>
-      <ThemedText>{t('whatsappIntro')}</ThemedText>
-
-      {!state.available ? (
-        <Card>
-          <ThemedText>{t('whatsappOff')}</ThemedText>
-        </Card>
-      ) : state.linked ? (
-        <Card>
-          <ThemedText variant="heading" role="heading">
-            {t('whatsappLinked')}
-          </ThemedText>
-          <ThemedText>{t('whatsappHow')}</ThemedText>
-          <ThemedText variant="small" language="en" style={styles.example}>
-            500 blouse stitching from Lakshmi cash
-          </ThemedText>
-          {state.number ? (
-            <Button
-              title={t('whatsappOpenChat')}
-              arrow
-              onPress={() => void Linking.openURL(`https://wa.me/${state.number}`)}
-            />
-          ) : null}
-          <Button
-            variant="danger"
-            title={t('whatsappUnlink')}
-            loading={working}
-            onPress={() => void unlink()}
-          />
-        </Card>
-      ) : code ? (
-        <Card>
-          <ThemedText variant="heading" role="heading">
-            {t('whatsappCodeTitle')}
-          </ThemedText>
-          <ThemedText
-            variant="title"
-            language="en"
-            style={styles.code}
-            accessibilityLabel={code.code.split('').join(' ')}>
-            {code.code}
-          </ThemedText>
-          <ThemedText>{t('whatsappCodeHint').replace('{phone}', session?.phone ?? '')}</ThemedText>
-          <Button
-            title={t('whatsappSendCode')}
-            arrow
-            onPress={() => void Linking.openURL(chatLink(code.number, code.code))}
-          />
-          <Button
-            variant="secondary"
-            title={t('whatsappSent')}
-            loading={working}
-            onPress={() => void checkSent()}
-          />
-          {notYet ? (
-            <ThemedText variant="small" role="alert">
-              {t('whatsappNotYet')}
-            </ThemedText>
-          ) : null}
-        </Card>
-      ) : (
-        <Card>
-          <ThemedText variant="heading" role="heading">
-            {t('whatsappLinkTitle')}
-          </ThemedText>
-          <ThemedText>{t('whatsappLinkSteps')}</ThemedText>
-          <Button title={t('whatsappGetCode')} loading={working} onPress={() => void getCode()} />
-        </Card>
-      )}
-
-      <ThemedText variant="small">{t('whatsappProof')}</ThemedText>
-      <ThemedText variant="small">{t('whatsappPrivacy')}</ThemedText>
-    </StackScreen>
-  );
+  return <StackScreen>
+    <ThemedText variant="heading">Connect WhatsApp</ThemedText>
+    <ThemedText>Use WhatsApp to send work details. A message becomes a draft until you confirm it.</ThemedText>
+    {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
+    {!state.available ? <Card><ThemedText>{t('whatsappOff')}</ThemedText></Card> : null}
+    {state.available && state.linked && !replacing && !code ? <Card>
+      <ThemedText variant="heading">Connected</ThemedText>
+      <ThemedText>WhatsApp number: {state.linkedNumberMasked || 'connected'}</ThemedText>
+      <ThemedText>Messages you confirm appear in Home and History. Reply “cancel” to discard a draft.</ThemedText>
+      <Button title="Open WhatsApp" onPress={() => void Linking.openURL(`https://wa.me/${state.number}`)} />
+      <Button variant="secondary" title="Change WhatsApp number" onPress={() => setReplacing(true)} />
+      <Button variant="danger" title={t('whatsappUnlink')} loading={working} onPress={() => void unlink()} />
+    </Card> : null}
+    {state.available && code ? <Card>
+      <ThemedText variant="heading">Waiting for your WhatsApp message</ThemedText>
+      <ThemedText>Send from {code.intendedNumberMasked}. This does not change your login number.</ThemedText>
+      <ThemedText variant="title" language="en" accessibilityLabel={code.code.split('').join(' ')}>{code.code}</ThemedText>
+      <ThemedText variant="small" selectable>LINK {code.code}</ThemedText>
+      <ThemedText variant="small">Code expires in {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, '0')}. Long press the message above to copy it.</ThemedText>
+      <Button title="Open WhatsApp with message" onPress={() => void Linking.openURL(chatLink(code.number, code.code))} />
+      <Button variant="secondary" title="Refresh connection" onPress={() => void refresh()} />
+      <Button variant="quiet" title="Change number or cancel" onPress={() => void cancel()} />
+    </Card> : null}
+    {state.available && !code && (!state.linked || replacing) ? <Card>
+      <ThemedText variant="heading">{replacing ? 'Replace WhatsApp connection' : 'Choose your WhatsApp number'}</ThemedText>
+      <Choices label="Which number can send the linking message?" value={choice}
+        options={[{ value: 'registered', label: 'My registered number' }, { value: 'another', label: 'Another number I control' }]}
+        onChange={setChoice} />
+      {choice === 'another' ? <View style={{ gap: spacing.xs }}>
+        <ThemedText variant="small">Country code: India +91. Other country codes are not supported yet.</ThemedText>
+        <Field label="WhatsApp mobile number" value={another} onChangeText={setAnother}
+          keyboardType="phone-pad" autoComplete="tel" maxLength={16}
+          error={another && !chosenNumber ? 'Enter a valid Indian mobile number.' : null} />
+      </View> : null}
+      {chosenNumber ? <ThemedText variant="small">Linking sender: {safeNumber(chosenNumber)}. Your login number stays unchanged.</ThemedText> : null}
+      <Button title={replacing ? 'Confirm replacement and get code' : 'Get linking code'} loading={working}
+        disabled={!chosenNumber} onPress={() => void start()} />
+      {replacing ? <Button variant="quiet" title="Keep current connection" onPress={() => setReplacing(false)} /> : null}
+    </Card> : null}
+    <ThemedText variant="small">{t('whatsappPrivacy')}</ThemedText>
+  </StackScreen>;
 }
-
-const useStyles = makeStyles(() => ({
-  code: { letterSpacing: 8, textAlign: 'center', paddingVertical: spacing.sm },
-  example: { fontStyle: 'italic' },
-}));

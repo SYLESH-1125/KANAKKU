@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import account, health, links, receipts, stage1, stage2, sync, whatsapp
 from app.core.config import get_settings
@@ -59,6 +60,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="KANAKKU", version="0.1.0", lifespan=lifespan, max_body_size=1_000_000)
     add_error_handlers(app)
+    app.add_middleware(CORSMiddleware, allow_origins=get_settings().browser_origins,
+                       allow_credentials=False, allow_methods=["GET", "POST", "PUT", "DELETE"],
+                       allow_headers=["Authorization", "Content-Type"])
     hide_links_in_access_log()
     api = APIRouter(prefix="/api/v1")
     api.include_router(health.router)

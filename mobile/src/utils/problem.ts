@@ -14,5 +14,8 @@ const known = [
 export function problemText(error: unknown): MessageKey {
   if (!(error instanceof ApiError)) return 'serverProblem';
   if (error.code === 'OFFLINE') return 'needsInternet';
+  if (error.code === 'BACKEND_UNREACHABLE') return 'backendUnavailable';
+  if (error.code === 'NETWORK_TIMEOUT') return 'requestTimedOut';
+  if (error.code === 'API_NOT_FOUND') return 'apiConfiguration';
   return known.find((code) => code === error.code) ?? 'serverProblem';
 }

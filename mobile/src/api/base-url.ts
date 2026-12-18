@@ -18,7 +18,11 @@ export const siteUrl = () => {
 export function apiBaseUrl(): string {
   const configured = process.env.EXPO_PUBLIC_API_URL;
   if (configured) return `${configured.replace(/\/+$/, '')}/api/v1`;
-  if (Platform.OS === 'web') return '/api/v1';
+  if (Platform.OS === 'web') {
+    // Metro does not proxy API requests. Use the browser host with the configured backend port.
+    const port = process.env.EXPO_PUBLIC_API_PORT ?? '8000';
+    return `${window.location.protocol}//${window.location.hostname}:${port}/api/v1`;
+  }
   const host = Constants.expoConfig?.hostUri?.split('/')[0];
   if (!host) throw new Error('EXPO_PUBLIC_API_URL is not set');
   // Expo hostUri carries Metro's port (typically 8081); FastAPI listens on 8000.

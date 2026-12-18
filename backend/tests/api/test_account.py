@@ -1,4 +1,5 @@
 import pytest
+from psycopg.types.json import Jsonb
 
 from app.core.config import get_settings
 from tests.conftest import AGREED
@@ -34,6 +35,40 @@ def test_signing_in_makes_an_account_once(client, db):
     second = verify(client, ask(client).json())
     assert second.json()["isNew"] is False
     assert second.json()["workerId"] == first.json()["workerId"]
+
+
+def test_authenticated_profile_restores_server_identity_without_other_workers(client, db):
+    first = verify(client, ask(client).json()).json()
+    db.execute(
+        "update workers set profile=%s, profile_updated_at=now() where id=%s",
+        (Jsonb({"name": "Meena", "state": "Tamil Nadu", "occupations": ["TAILOR", "TUTOR"]}), first["workerId"]),
+    )
+    headers = {"Authorization": f"Bearer {first['token']}"}
+    profile = client.get("/api/v1/account/profile", headers=headers)
+    assert profile.status_code == 200
+    assert profile.headers["cache-control"] == "private, no-store"
+    assert profile.json()["profile"]["name"] == "Meena"
+    assert profile.json()["profile"]["occupations"] == ["TAILOR", "TUTOR"]
+    assert profile.json()["workerId"] == first["workerId"]
+    assert client.get("/api/v1/account/profile").status_code == 401
+
+    second = verify(client, ask(client, "+919876543211").json()).json()
+    second_profile = client.get(
+        "/api/v1/account/profile", headers={"Authorization": f"Bearer {second['token']}"}
+    ).json()
+    assert second_profile["workerId"] == second["workerId"]
+    assert second_profile["profile"]["name"] == ""
+    assert client.get("/api/v1/account/profile", headers=headers).json()["profile"]["name"] == "Meena"
+
+
+def test_web_login_preflight_has_scoped_cors(client):
+    headers = {"Origin": "http://localhost:8082", "Access-Control-Request-Method": "POST",
+               "Access-Control-Request-Headers": "content-type"}
+    response = client.options("/api/v1/auth/code", headers=headers)
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://localhost:8082"
+    assert "content-type" in response.headers["access-control-allow-headers"].lower()
+    assert client.post("/api/v1/auth/code", json={"phone": PHONE}, headers={"Origin": "http://localhost:8082"}).status_code == 200
 
 
 def test_consent_is_recorded_with_its_version(client, db):

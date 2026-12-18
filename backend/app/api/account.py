@@ -3,7 +3,15 @@ from fastapi import APIRouter, Request, Response
 from app.api.deps import AppSettings, Db, Token, Worker
 from app.core.config import Settings
 from app.core.errors import Problem
-from app.schemas.account import Account, CodeCheck, CodeRequest, CodeSent, LoggedIn
+from app.schemas.account import (
+    Account,
+    AccountProfile,
+    CodeCheck,
+    CodeRequest,
+    CodeSent,
+    LoggedIn,
+    Profile,
+)
 from app.services import auth, files
 from app.services.supabase_phone import LoginServiceDown
 
@@ -85,6 +93,17 @@ def read_account(db: Db, worker: Worker) -> Account:
         (worker,),
     ).fetchone()
     return Account(phone=phone, created_at=created_at, record_count=count, demo_synthetic=demo_synthetic)
+
+
+@router.get("/account/profile", response_model=AccountProfile)
+def read_account_profile(db: Db, worker: Worker, response: Response) -> AccountProfile:
+    """The authenticated server identity. Login reads this before any phone profile is synced."""
+    profile, updated_at, demo_synthetic = db.execute(
+        "select profile,profile_updated_at,demo_synthetic from workers where id=%s", (worker,)
+    ).fetchone()
+    response.headers["Cache-Control"] = "private, no-store"
+    return AccountProfile(worker_id=worker, demo_synthetic=demo_synthetic,
+                          profile=Profile.model_validate(profile or {}), profile_updated_at=updated_at)
 
 
 @router.delete("/account", status_code=204)

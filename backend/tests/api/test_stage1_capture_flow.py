@@ -101,6 +101,8 @@ def test_work_split_payment_settlement_and_customer_acknowledgment(client, log_i
         150000, 150000, 0,
     )
     assert work["counterparty"] == "Lakshmi"
+    assert set(work["payment_methods"]) == {"CASH", "UPI"}
+    assert work["evidence_count"] == 0
     detail = client.get(f"/api/v1/stage1/work-events/{work_id}/detail", headers=headers)
     assert detail.status_code == 200, detail.text
     assert sorted(payment["allocated_paise"] for payment in detail.json()["payments"]) == [

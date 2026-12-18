@@ -168,6 +168,104 @@ def test_the_code_works_only_from_the_accounts_own_number(client, log_in, meta, 
     assert purpose == "WHATSAPP"
 
 
+def test_alternate_number_requires_signed_message_from_selected_sender(client, log_in, meta, db):
+    headers = log_in(WORKER)
+    selected = "+919811111111"
+    response = client.post("/api/v1/whatsapp/link", json={
+        "language": "en", "intendedNumber": selected,
+    }, headers=headers)
+    assert response.status_code == 200
+    code = response.json()
+    assert code["intendedNumberMasked"].endswith("1111")
+    assert selected not in response.text
+    pending = client.get("/api/v1/whatsapp/link", headers=headers).json()
+    assert pending["pendingNumberMasked"].endswith("1111")
+    assert pending["linked"] is False
+    text(client, f"LINK {code['code']}")
+    assert "did not work" in meta.last_text()
+    assert client.get("/api/v1/whatsapp/link", headers=headers).json()["linked"] is False
+    deliver(client, {"from": selected[1:], "type": "text", "text": {"body": f"LINK {code['code']}"}})
+    assert "now linked" in meta.last_text()
+    assert client.get("/api/v1/whatsapp/link", headers=headers).json()["linked"] is True
+    assert db.execute("select wa_id from whatsapp_links").fetchone()[0] == selected[1:]
+    assert db.execute("select phone from workers").fetchone()[0] == WORKER
+
+
+def test_replayed_link_code_and_already_linked_number_are_rejected(client, log_in, meta, db):
+    headers = log_in(WORKER)
+    code = client.post("/api/v1/whatsapp/link", json={"language": "en"}, headers=headers).json()
+    text(client, f"LINK {code['code']}")
+    text(client, f"LINK {code['code']}")
+    assert "did not work" in meta.last_text()
+    other_headers = log_in("+919876543211")
+    response = client.post("/api/v1/whatsapp/link", json={
+        "language": "en", "intendedNumber": WORKER,
+    }, headers=other_headers)
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "NUMBER_UNAVAILABLE"
+    assert db.execute("select count(*) from whatsapp_links").fetchone()[0] == 1
+
+
+def test_expired_or_cancelled_alternate_link_does_not_change_existing_link(client, log_in, meta, db):
+    headers = log_in(WORKER)
+    code = client.post("/api/v1/whatsapp/link", json={"language": "en"}, headers=headers).json()
+    text(client, f"LINK {code['code']}")
+    replacement = client.post("/api/v1/whatsapp/link", json={
+        "language": "en", "intendedNumber": "+919811111111", "replaceExisting": True,
+    }, headers=headers)
+    assert replacement.status_code == 200
+    db.execute("update whatsapp_link_codes set expires_at=now()-interval '1 second'")
+    deliver(client, {"from": "919811111111", "type": "text",
+                     "text": {"body": f"LINK {replacement.json()['code']}"}})
+    assert "did not work" in meta.last_text()
+    assert db.execute("select wa_id from whatsapp_links").fetchone()[0] == WA_ID
+    db.execute("update whatsapp_link_codes set expires_at=now()+interval '1 minute'")
+    assert client.delete("/api/v1/whatsapp/link/pending", headers=headers).status_code == 204
+    assert db.execute("select count(*) from whatsapp_link_codes").fetchone()[0] == 0
+
+
+def test_meta_rejection_keeps_inbound_link_message_retryable(client, log_in, meta, db):
+    headers = log_in(WORKER)
+    code = client.post("/api/v1/whatsapp/link", json={"language": "en"}, headers=headers).json()
+    meta.send = lambda _: False
+    assert text(client, f"LINK {code['code']}").status_code == 200
+    assert db.execute("select processing_status from whatsapp_messages").fetchone()[0] == "FAILED"
+    assert db.execute("select count(*) from whatsapp_links").fetchone()[0] == 0
+
+
+def test_two_workers_cannot_hold_pending_codes_for_one_sender(client, log_in):
+    first = log_in(WORKER)
+    second = log_in("+919876543211")
+    chosen = "+919811111111"
+    assert client.post("/api/v1/whatsapp/link", json={
+        "language": "en", "intendedNumber": chosen,
+    }, headers=first).status_code == 200
+    other = client.post("/api/v1/whatsapp/link", json={
+        "language": "en", "intendedNumber": chosen,
+    }, headers=second)
+    assert other.status_code == 409
+    assert other.json()["error"]["code"] == "NUMBER_UNAVAILABLE"
+
+
+def test_link_request_is_rate_limited_without_erasing_first_challenge(client, log_in, db):
+    headers = log_in(WORKER)
+    first = client.post("/api/v1/whatsapp/link", json={"language": "en"}, headers=headers)
+    assert first.status_code == 200
+    second = client.post("/api/v1/whatsapp/link", json={"language": "en"}, headers=headers)
+    assert second.status_code == 429
+    assert db.execute("select count(*) from whatsapp_link_codes").fetchone()[0] == 1
+
+
+def test_synthetic_shared_account_cannot_link_a_real_alternate_sender(client, log_in, db):
+    headers = log_in(WORKER)
+    db.execute("update workers set demo_synthetic=true where phone=%s", (WORKER,))
+    response = client.post("/api/v1/whatsapp/link", json={
+        "language": "en", "intendedNumber": "+919811111111",
+    }, headers=headers)
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "DEMO_LINK_RESTRICTED"
+
+
 def test_too_many_wrong_codes_end_the_code(client, log_in, meta):
     headers = log_in(WORKER)
     code = client.post("/api/v1/whatsapp/link", json={"language": "en"}, headers=headers).json()
@@ -200,6 +298,11 @@ def test_a_message_becomes_a_record_only_after_save(client, linked, meta):
     )
     assert record["versions"][0]["paymentMethod"] == "CASH"
     assert record["receipt"] is None
+    history = client.get("/api/v1/stage1/history", headers=linked)
+    assert history.status_code == 200
+    assert [(item["kind"], item["received_paise"], item["source"]) for item in history.json()] == [
+        ("WORK", 50_000, "WHATSAPP"),
+    ]
     with client.app.state.pool.connection() as connection:
         work = connection.execute(
             "select id, income_stream_id, capture_status from work_events"

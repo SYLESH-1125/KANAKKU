@@ -50,5 +50,6 @@ describe('API base URL', () => {
     Object.assign(Platform, { OS: 'web' });
     Object.defineProperty(window, 'location', { configurable: true, value: { protocol: 'http:', hostname: 'localhost' } });
     expect(siteUrl()).toBe('http://localhost:8002');
+    expect(apiBaseUrl()).toBe('http://localhost:8002/api/v1');
   });
 });

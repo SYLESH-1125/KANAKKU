@@ -11,7 +11,8 @@ WORK = """with amounts as (
   from work_line_items where worker_id=%s group by worker_id, work_event_id
 ), paid as (
   select a.worker_id, a.work_event_id,
-         coalesce(sum(a.allocated_paise) filter (where p.reported_status='REPORTED_RECEIVED'),0) received
+         coalesce(sum(a.allocated_paise) filter (where p.reported_status='REPORTED_RECEIVED'),0) received,
+         array_agg(distinct p.payment_method) filter (where p.reported_status='REPORTED_RECEIVED') methods
   from allocation_claims a join payment_claims p
     on p.worker_id=a.worker_id and p.id=a.payment_claim_id
   where a.worker_id=%s group by a.worker_id,a.work_event_id
@@ -26,7 +27,11 @@ select w.id, s.label, s.occupation_code, c.display_name,
          greatest(a.total-coalesce(w.platform_deductions_paise,0)-coalesce(p.received,0),0)
          else null end,
        coalesce(w.platform_deductions_paise,0), w.version,
-       src.source_type
+       src.source_type, coalesce(p.methods,'{}'),
+       (select count(*) from evidence_links el where el.worker_id=w.worker_id and
+         ((el.target_type='WORK_EVENT' and el.target_id=w.id) or
+          (el.target_type='PAYMENT_CLAIM' and el.target_id in
+            (select payment_claim_id from allocation_claims where worker_id=w.worker_id and work_event_id=w.id))))
 from work_events w
 join income_streams s on s.worker_id=w.worker_id and s.id=w.income_stream_id
 left join counterparties c on c.worker_id=w.worker_id and c.id=w.counterparty_id
@@ -47,6 +52,7 @@ def _work(row: tuple) -> dict[str, Any]:
         "pending_paise": int(row[11]) if row[11] is not None else None,
         "deductions_paise": int(row[12]),
         "version": row[13], "source": row[14] or "UNKNOWN",
+        "payment_methods": row[15], "evidence_count": row[16],
     }
 
 

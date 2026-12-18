@@ -15,6 +15,11 @@ jest.mock('@/api/stage2', () => ({
   getHouseholdTrustGraph: jest.fn(),
 }));
 jest.mock('@/api/stage1', () => ({ createPaymentConfirmationLink: jest.fn() }));
+jest.mock('expo-router', () => ({
+  router: { push: jest.fn() },
+  useLocalSearchParams: () => ({}),
+  useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
+}));
 jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 64 }));
 
 const workId = 'work-1';
@@ -54,11 +59,11 @@ test('loads persisted worker graph and displays the selected node relationships'
   await userEvent.setup().press(view.getByRole('button', { name: 'pending' }));
   expect(view.getByText(/pending ₹600/)).toBeOnTheScreen();
   await userEvent.setup().press(view.getByRole('button', { name: /PAYMENT CLAIM Reported payment/ }));
-  await waitFor(() => expect(view.getByText('ID pay-1')).toBeOnTheScreen());
+  await waitFor(() => expect(view.getByText('CASH · REPORTED_RECEIVED')).toBeOnTheScreen());
   await userEvent.setup().press(view.getByRole('button', { name: 'Request response about this payment' }));
   await waitFor(() => expect(createPaymentConfirmationLink).toHaveBeenCalledWith('worker-token', workId, 'pay-1', 'en'));
   expect(getTrustGraph).toHaveBeenCalledWith('worker-token', workId);
-  await userEvent.setup().press(view.getByRole('button', { name: 'Worker' }));
+  await userEvent.setup().press(view.getByRole('button', { name: 'My income' }));
   await waitFor(() => expect(getWorkerTrustGraph).toHaveBeenCalledWith('worker-token'));
   await userEvent.setup().press(view.getByRole('button', { name: 'Household' }));
   await waitFor(() => expect(getHouseholdTrustGraph).toHaveBeenCalledWith('worker-token'));

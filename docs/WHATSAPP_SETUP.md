@@ -17,6 +17,8 @@ Updated: 2026-12-18.
 | WhatsApp audio notes | IMPLEMENTED_UNVERIFIED | Audio media is bounded by the existing Meta client and passed to local Faster Whisper, then the editable transcript enters the same worker-review flow. Tests stub the transcription adapter; real WhatsApp audio and physical-device language accuracy remain unverified. |
 | Balance and receipt queries | LOCAL_VERIFIED | `pending`, `receipts`, `inbox` and `help` queries use only the linked worker's canonical records. |
 | Existing receivable settlement | LOCAL_VERIFIED | A matching customer's open obligation prompts the worker to choose the original work or a new job. A chosen settlement creates a payment allocation on the existing work event. |
+| Alternate number ownership | LOCAL_VERIFIED | A selected Indian WhatsApp number must deliver the one-time code through the signed webhook. Shared demo workers cannot link real alternate numbers. Backend and mobile tests cover sender mismatch and automatic status refresh. |
+| Durable inbound queue | LOCAL_VERIFIED | Signed incoming messages are stored before webhook acknowledgment and retried up to five times after processing failure. |
 | Financial safety | LOCAL_VERIFIED | Local regression tests prove business expenses and family transfers are not payment claims, future/unpaid statements are refused as receipts, and a stale unpaid draft is dropped. |
 
 The local ignored `backend/.env` contains the configured secrets and non-secret Meta IDs. It is not tracked. Never print or share secret values. The provider is enabled in that local file; disabling it and restarting the backend turns the provider off. On 2026-12-18, the local webhook verify token was rotated after access-log exposure. Its latest value is not shown here; the already-verified Meta subscription continues to accept signed POST events, but a future GET re-verification requires the latest token.
@@ -39,14 +41,14 @@ The callback path is exactly `/api/v1/whatsapp/webhook`. The app handles Meta's 
 
 ## Start the API and restricted ingress (PowerShell)
 
-Run the API in one terminal. It binds only to loopback and is not the Cloudflare Tunnel origin.
+Run the API in one terminal. The mobile app reaches it on the LAN; the Cloudflare Tunnel still targets only the restricted loopback ingress.
 
 ```powershell
 $root = "C:\Users\SANJAY S\Downloads\kanakku"
 Set-Location "$root\backend"
-$env:PYTHONPATH = (Resolve-Path ".tools\site-packages").Path + ";" + (Resolve-Path ".venv\Lib\site-packages").Path
+$env:PYTHONPATH = (Resolve-Path ".venv\Lib\site-packages").Path
 $env:HF_HOME = "$root\.tools\huggingface"
-& "$root\.tools\python313\python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+& "$root\.tools\python313\python.exe" -m uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
 In a second PowerShell window, perform the read-only Meta configuration check (no message is sent):
@@ -54,7 +56,7 @@ In a second PowerShell window, perform the read-only Meta configuration check (n
 ```powershell
 $root = "C:\Users\SANJAY S\Downloads\kanakku"
 Set-Location "$root\backend"
-$env:PYTHONPATH = (Resolve-Path ".tools\site-packages").Path + ";" + (Resolve-Path ".venv\Lib\site-packages").Path
+$env:PYTHONPATH = (Resolve-Path ".venv\Lib\site-packages").Path
 & "$root\.tools\python313\python.exe" -m app.services.whatsapp_check
 ```
 
@@ -65,7 +67,7 @@ Run the dedicated ingress in a second terminal. It binds only to loopback on por
 ```powershell
 $root = "C:\Users\SANJAY S\Downloads\kanakku"
 Set-Location "$root\backend"
-$env:PYTHONPATH = (Resolve-Path ".tools\site-packages").Path + ";" + (Resolve-Path ".venv\Lib\site-packages").Path
+$env:PYTHONPATH = (Resolve-Path ".venv\Lib\site-packages").Path
 & "$root\.tools\python313\python.exe" -m uvicorn app.whatsapp_ingress:app --host 127.0.0.1 --port 8001 --no-access-log
 ```
 
@@ -133,7 +135,8 @@ Credentials remain backend-only. The test recipient must be an allowed recipient
 - Some replies were refused by Meta with error `131030`; the test recipient may not have been on the sender's allowed recipient list for all attempts.
 - Outbound acceptance verifies Graph API submission only; delivery status needs a status webhook or recipient confirmation.
 - A live linked Meta financial capture and live WhatsApp audio-note transcription have not been verified. Local PostgreSQL tests cover secure account linking, canonical work/expense/movement writes, existing-receivable settlement and Stage 2 handoff. Use a synthetic worker and explicit one-time link for any live capture test.
-- Webhook handlers acknowledge Meta before the background handler finishes. There is no durable inbound-message processing queue; a process crash after HTTP 200 can lose processing. Keep the provider on test traffic until durable inbound processing is added.
+- Signed inbound messages enter the PostgreSQL queue before HTTP 200. The worker retries transient processing failures up to five times. Meta submission acceptance is not proof of delivery, and a crash between a successful outbound submission and the database commit can repeat a reply.
+- An alternate WhatsApp number can be linked only by a signed inbound message from that selected number. Shared synthetic demo accounts cannot link a real alternate number; use a private worker account for live rehearsal. The login number is unchanged.
 - A WhatsApp message accepts one financial amount per reviewed draft. Multi-payment split claims should be entered through the mobile capture form; the bot safely asks about an existing customer balance before creating a new job.
 - Text/voice support does not prove source authenticity. Message statements remain worker claims; screenshots/customer replies are separate observations and require Stage 2 assessment.
 - Focused tests: `pytest tests/api/test_whatsapp.py tests/api/test_stage2_reconciliation.py -q` — **33 passed**; the full backend suite had **253 passed before the additional repair test**. WhatsApp transcription tests stub ASR rather than downloading a real Meta voice note.

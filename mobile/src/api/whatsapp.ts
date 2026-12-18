@@ -8,14 +8,22 @@ export type WhatsAppState = {
   linked: boolean;
   /** The KANAKKU WhatsApp number, digits only. */
   number: string;
+  linkedNumberMasked: string | null;
+  pendingNumberMasked: string | null;
+  expiresAt: string | null;
 };
 
-export type LinkCode = { code: string; expiresInSeconds: number; number: string };
+export type LinkCode = { code: string; expiresInSeconds: number; number: string; intendedNumberMasked: string };
 
 export const whatsAppState = (token: string) => request<WhatsAppState>('/whatsapp/link', { token });
 
-export const newLinkCode = (token: string, language: Language) =>
-  request<LinkCode>('/whatsapp/link', { method: 'POST', token, json: { language } });
+export const newLinkCode = (token: string, language: Language, intendedNumber?: string, replaceExisting = false) =>
+  request<LinkCode>('/whatsapp/link', {
+    method: 'POST', token, json: { language, intendedNumber: intendedNumber ?? null, replaceExisting },
+  });
+
+export const cancelLinkCode = (token: string) =>
+  request<void>('/whatsapp/link/pending', { method: 'DELETE', token });
 
 export const unlinkWhatsApp = (token: string) =>
   request<void>('/whatsapp/link', { method: 'DELETE', token });

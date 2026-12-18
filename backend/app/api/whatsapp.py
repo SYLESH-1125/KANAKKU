@@ -9,22 +9,27 @@ from fastapi.responses import PlainTextResponse
 
 from app.api.deps import AppSettings, Db, Worker
 from app.core.errors import Problem
+from app.schemas.account import Phone
 from app.schemas.base import Model
 from app.services import whatsapp
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 log = logging.getLogger("kanakku.whatsapp")
 INDIA = timezone(timedelta(hours=5, minutes=30))
+MAX_INBOUND_ATTEMPTS = 5
 
 
 class LinkRequest(Model):
     language: Literal["en", "ta", "hi"]
+    intended_number: Phone | None = None
+    replace_existing: bool = False
 
 
 class LinkCode(Model):
     code: str
     expires_in_seconds: int
     number: str
+    intended_number_masked: str
     """The KANAKKU WhatsApp number, digits only, to open a chat with."""
 
 
@@ -32,14 +37,21 @@ class LinkState(Model):
     available: bool
     linked: bool
     number: str
+    linked_number_masked: str | None = None
+    pending_number_masked: str | None = None
+    expires_at: datetime | None = None
 
 
 @router.get("/link")
 def link_state(connection: Db, worker: Worker, settings: AppSettings) -> LinkState:
+    linked, pending, expires_at = whatsapp.link_status(connection, worker)
     return LinkState(
         available=settings.whatsapp_ready,
-        linked=whatsapp.is_linked(connection, worker),
+        linked=linked is not None,
         number=settings.whatsapp_number,
+        linked_number_masked=whatsapp.mask_number(linked) if linked else None,
+        pending_number_masked=whatsapp.mask_number(pending) if pending else None,
+        expires_at=expires_at,
     )
 
 
@@ -49,12 +61,21 @@ def new_link_code(
 ) -> LinkCode:
     if not settings.whatsapp_ready:
         raise Problem(503, "WHATSAPP_OFF", "WhatsApp is not set up on this server.")
-    code = whatsapp.new_link_code(connection, settings.secret_key, worker, request.language)
+    code, intended = whatsapp.new_link_code(
+        connection, settings.secret_key, worker, request.language,
+        request.intended_number, request.replace_existing,
+    )
     return LinkCode(
         code=code,
         expires_in_seconds=int(whatsapp.CODE_LIFE.total_seconds()),
         number=settings.whatsapp_number,
+        intended_number_masked=whatsapp.mask_number(intended),
     )
+
+
+@router.delete("/link/pending", status_code=204)
+def cancel_link_code(connection: Db, worker: Worker) -> None:
+    whatsapp.cancel_link_code(connection, worker)
 
 
 @router.delete("/link", status_code=204)
@@ -119,7 +140,8 @@ def process_inbound(app: FastAPI, message_id: str) -> bool:
             row = connection.execute(
                 """select payload from whatsapp_messages where id=%s
                        and processing_status in ('PENDING','FAILED')
-                       and next_attempt_at <= now() for update skip locked""", (message_id,),
+                       and next_attempt_at <= now() and attempts < %s
+                       for update skip locked""", (message_id, MAX_INBOUND_ATTEMPTS),
             ).fetchone()
             if row is None:
                 return False
@@ -136,8 +158,8 @@ def process_inbound(app: FastAPI, message_id: str) -> bool:
                     payload=null, attempts=attempts+1, locked_at=null, last_error_code=null
                     where id=%s""", (message_id,))
         return True
-    except Exception:
-        log.exception("WhatsApp inbound processing failed")
+    except Exception as error:  # noqa: BLE001 - preserve the durable row for a bounded retry
+        log.warning("WhatsApp inbound processing failed: %s", type(error).__name__)
         with app.state.pool.connection() as connection:
             connection.execute("""update whatsapp_messages set processing_status='FAILED',
                 attempts=attempts+1, next_attempt_at=now()+interval '15 seconds',
@@ -154,7 +176,8 @@ def recover_inbound(app: FastAPI, stop) -> None:
                 with app.state.pool.connection() as connection:
                     ids = [row[0] for row in connection.execute(
                         """select id from whatsapp_messages where processing_status in ('PENDING','FAILED')
-                           and next_attempt_at <= now() order by received_at limit 10"""
+                           and next_attempt_at <= now() and attempts < %s
+                           order by received_at limit 10""", (MAX_INBOUND_ATTEMPTS,)
                     ).fetchall()]
                 for message_id in ids:
                     process_inbound(app, message_id)

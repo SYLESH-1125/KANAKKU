@@ -6,7 +6,7 @@ import QRCode from 'react-native-qrcode-svg';
 
 import { getWorkDetail, type WorkDetail } from '@/api/financial-history';
 import { siteUrl } from '@/api/base-url';
-import { addWorkPayment, createConfirmationLink } from '@/api/stage1';
+import { addWorkPayment, createConfirmationLink, createPaymentConfirmationLink, getConfirmationStatus, type ConfirmationStatus } from '@/api/stage1';
 import { getTrustGraph, type TrustGraph } from '@/api/stage2';
 import { useSession } from '@/account/session';
 import { Button } from '@/components/button';
@@ -29,6 +29,9 @@ export function WorkDetailScreen() {
   const [method, setMethod] = useState<'CASH' | 'UPI' | 'BANK'>('CASH');
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState('');
+  const [linkScope, setLinkScope] = useState('');
+  const [linkExpiry, setLinkExpiry] = useState('');
+  const [confirmation, setConfirmation] = useState<ConfirmationStatus | null>(null);
   const refresh = useCallback(async () => {
     if (!token || !id) return;
     try {
@@ -36,12 +39,13 @@ export function WorkDetailScreen() {
       if (useSession.getState().session?.token !== token) return;
       setWork(result);
       setError('');
-      getTrustGraph(token, id).then(setGraph).catch(() => setGraph(null));
+      void getTrustGraph(token, id).then((value) => { if (useSession.getState().session?.token === token) setGraph(value); }).catch(() => setGraph(null));
+      void getConfirmationStatus(token, id).then((value) => { if (useSession.getState().session?.token === token) setConfirmation(value); }).catch(() => setConfirmation(null));
     } catch {
       setError('Could not load this saved transaction. Try again when connected.');
     }
   }, [id, token]);
-  useFocusEffect(useCallback(() => { setWork(null); setGraph(null); setLink(''); void refresh(); }, [refresh]));
+  useFocusEffect(useCallback(() => { setWork(null); setGraph(null); setLink(''); setConfirmation(null); void refresh(); }, [refresh]));
 
   const settle = async () => {
     if (!token || !work || busy) return;
@@ -64,11 +68,16 @@ export function WorkDetailScreen() {
     } catch { setError('Payment was not confirmed. Check the balance before retrying.'); }
     finally { setBusy(false); }
   };
-  const acknowledge = async () => {
+  const acknowledge = async (paymentId?: string, paymentAmount?: number) => {
     if (!token || !work || busy) return;
     setBusy(true);
-    try { const result = await createConfirmationLink(token, work.id, language);
-      setLink(`${siteUrl()}${result.path}`); setError(''); }
+    try { const result = paymentId
+      ? await createPaymentConfirmationLink(token, work.id, paymentId, language)
+      : await createConfirmationLink(token, work.id, language);
+      setLink(`${siteUrl()}${result.path}`);
+      setLinkScope(paymentId ? `Payment of ${formatMoney(paymentAmount ?? 0)}` : `Complete work worth ${work.work_value_paise == null ? 'an unknown amount' : formatMoney(work.work_value_paise)}`);
+      setLinkExpiry(result.expiresAt);
+      setError(''); }
     catch { setError('Could not create the customer link.'); }
     finally { setBusy(false); }
   };
@@ -91,6 +100,7 @@ export function WorkDetailScreen() {
             <ThemedText>{formatMoney(payment.allocated_paise)} · {payment.method} · {payment.claim_kind}</ThemedText>
             <ThemedText variant="small">{payment.paid_at?.slice(0, 10) ?? 'Date unknown'} · {payment.status}</ThemedText>
             {payment.reference ? <ThemedText variant="small">Reference: {payment.reference}</ThemedText> : null}
+            <Button variant="quiet" title="Ask customer about this payment" loading={busy} onPress={() => void acknowledge(payment.id, payment.allocated_paise)} />
           </View>)}</Card>
       {work.pending_paise != null && work.pending_paise > 0 ? <Card><ThemedText variant="heading">Collect money still due</ThemedText>
         <Field label="Payment received (₹)" value={amount} onChangeText={setAmount} keyboardType="decimal-pad" />
@@ -103,15 +113,22 @@ export function WorkDetailScreen() {
           <ThemedText key={item.id}>{item.file_name} · {item.target_type === 'PAYMENT_CLAIM' ? 'payment' : 'work'} · {item.created_at.slice(0, 10)}</ThemedText>)}
         <Button variant="secondary" title="Attach receipt" onPress={() => router.push({ pathname: '/stage2-evidence', params: { workId: work.id, claimVersion: String(work.version) } })} /></Card>
       <Card><ThemedText variant="heading">Customer response</ThemedText>
-        <Button variant="secondary" title="Create customer acknowledgment QR" loading={busy} onPress={() => void acknowledge()} />
+        <ThemedText variant="small">Ask about the complete work here, or choose one payment above.</ThemedText>
+        <ThemedText variant="small">Response: {confirmation?.response?.replaceAll('_', ' ') ?? confirmation?.status?.replaceAll('_', ' ') ?? 'Not requested'}</ThemedText>
+        <Button variant="secondary" title="Ask customer about complete work" loading={busy} onPress={() => void acknowledge()} />
         {link ? <View style={{ alignItems: 'center', gap: spacing.sm }}><QRCode value={link} size={180} />
+          <ThemedText variant="bodyStrong">{linkScope}</ThemedText>
+          <ThemedText variant="small">Expires {new Date(linkExpiry).toLocaleString()}</ThemedText>
           <ThemedText selectable variant="small">{link}</ThemedText>
-          <Button variant="quiet" title="Share link" onPress={() => void Share.share({ message: link })} /></View> : null}</Card>
+          <Button variant="quiet" title="Share link" onPress={() => void Share.share({ message: link })} /></View> : null}
+        <Button variant="quiet" title="Refresh customer response" onPress={() => void refresh()} />
+        <ThemedText variant="small">A customer response supports your record; it does not independently prove payment.</ThemedText></Card>
       <Card><ThemedText variant="heading">Activity and assessment</ThemedText>
+        {graph?.nodes.filter((node) => node.type === 'INTEGRITY_FINDING').map((node) => <ThemedText key={node.id} accessibilityRole="alert">Please check: {node.detail ?? node.label}</ThemedText>)}
         {graph?.activity?.map((event) => <ThemedText key={`${event.kind}-${event.record_id}`} variant="small">{event.at.slice(0, 10)} · {event.detail}</ThemedText>)}
         {!graph ? <ThemedText variant="small">Assessment may still be processing.</ThemedText> : null}
         <Button variant="secondary" title="View TrustGraph" onPress={() => router.push({ pathname: '/stage2-graph', params: { workId: work.id } })} />
-        <Button variant="quiet" title="Open Income Inbox" onPress={() => router.push('/stage2')} /></Card>
+        <Button variant="quiet" title="Open Income Inbox" onPress={() => router.push('/inbox')} /></Card>
     </> : null}
     <Button variant="quiet" title="Refresh transaction" onPress={() => void refresh()} />
   </View></StackScreen>;
