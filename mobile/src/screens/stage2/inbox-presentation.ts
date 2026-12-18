@@ -23,3 +23,16 @@ export function inboxTitle(action: InboxAction): string {
   if (action.reason_code === 'MOVEMENT_PURPOSE_REVIEW') return 'Check this money movement';
   return 'Please check these details';
 }
+
+export function groupInboxActions(actions: InboxAction[]) {
+  const groups = new Map<string, InboxAction[]>();
+  for (const action of visibleInboxActions(actions)) {
+    const key = action.work_event_id ? `work:${action.work_event_id}` : `${action.related_type}:${action.related_id}`;
+    groups.set(key, [...(groups.get(key) ?? []), action]);
+  }
+  return [...groups].map(([id, items]) => ({ id, items,
+    issueCount: new Set(items.map((item) => `${item.related_type}:${item.related_id}:${
+      ['EVIDENCE_AMOUNT_MISMATCH', 'EVIDENCE_OBSERVATION_MISMATCH'].includes(item.reason_code)
+        ? 'EVIDENCE_AMOUNT_MISMATCH' : item.reason_code}`)).size,
+  }));
+}

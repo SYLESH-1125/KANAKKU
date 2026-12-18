@@ -19,7 +19,7 @@ jest.mock('@/api/stage2', () => ({
       explanation: 'Optional supporting information.', work_event_id: 'work-1' },
     { id: 'mismatch', reason_code: 'EVIDENCE_AMOUNT_MISMATCH', related_type: 'PAYMENT_CLAIM',
       related_id: 'payment-2', related_version: 1, created_at: '2026-01-02T00:00:00Z',
-      explanation: 'The amounts differ.', work_event_id: 'work-2' },
+      explanation: 'The amounts differ.', work_event_id: 'work-2', status: 'IN_PROGRESS' },
   ]),
   respondToInboxAction: jest.fn(),
 }));
@@ -32,6 +32,10 @@ test('Inbox hides optional evidence prompts and only expands relevant actions on
   expect(screen.queryByText('Optional supporting information.')).toBeNull();
   expect(screen.queryByText('Keep my recorded statement')).toBeNull();
   expect(screen.queryByText('Inspect affected transaction')).toBeNull();
-  await user.press(screen.getByRole('button', { name: 'Review' }));
+  await user.press(screen.getByRole('button', { name: 'Review These amounts are different' }));
   expect(screen.getByText('Inspect affected transaction')).toBeOnTheScreen();
+  expect(screen.getByText('Response recorded · still needs review')).toBeOnTheScreen();
+  expect(screen.queryByText('I will add evidence')).toBeNull();
+  expect(screen.queryByText('I need to correct this')).toBeNull();
+  expect(screen.queryByText('I need help')).toBeNull();
 });

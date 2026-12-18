@@ -28,3 +28,14 @@ test('Home shows only the authenticated worker’s pending WhatsApp draft and op
   await user.press(screen.getByRole('button', { name: /Review WhatsApp draft/ }));
   expect(mockPush).toHaveBeenCalledWith({ pathname: '/whatsapp-drafts/[id]', params: { id: 'draft-1' } });
 });
+
+test('a missing server route is shown as unavailable, never an empty draft list', async () => {
+  useSession.setState({ session: { token: 'worker-token', workerId: 'worker-1', phone: '+919000000001' } });
+  globalThis.fetch = jest.fn(async () => ({ ok: false, status: 404,
+    json: async () => ({ detail: 'Not Found' }) })) as unknown as typeof fetch;
+  await render(<WhatsAppDraftsSection all />, {
+    wrapper: ({ children }) => <I18nProvider initial="en">{children}</I18nProvider>,
+  });
+  expect(await screen.findByText(/This server cannot load WhatsApp drafts yet/)).toBeOnTheScreen();
+  expect(screen.queryByText(/No WhatsApp drafts are waiting/)).toBeNull();
+});

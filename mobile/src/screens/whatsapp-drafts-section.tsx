@@ -4,6 +4,7 @@ import { AppState, Pressable, View } from 'react-native';
 
 import { useSession } from '@/account/session';
 import { getWhatsAppDrafts, type WhatsAppDraft } from '@/api/whatsapp-drafts';
+import { ApiError } from '@/api/client';
 import { Button } from '@/components/button';
 import { Card } from '@/components/card';
 import { Icon } from '@/components/icon';
@@ -30,7 +31,8 @@ function receivedWhen(value: string) {
 export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
   const token = useSession((state) => state.session?.token);
   const [drafts, setDrafts] = useState<WhatsAppDraft[]>([]);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const [loaded, setLoaded] = useState(false);
   const live = useRef(false);
   const loadingToken = useRef<string | null>(null);
 
@@ -41,16 +43,23 @@ export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
       const next = await getWhatsAppDrafts(token);
       if (live.current && useSession.getState().session?.token === token) {
         setDrafts(next);
-        setError(false);
+        setError('');
+        setLoaded(true);
       }
-    } catch {
-      if (live.current) setError(true);
+    } catch (failure) {
+      if (live.current && useSession.getState().session?.token === token) {
+        setError(failure instanceof ApiError && failure.status === 404
+          ? 'This server cannot load WhatsApp drafts yet. Update and restart the backend, then refresh.'
+          : 'Could not load WhatsApp drafts. Check the connection and refresh.');
+      }
     } finally { if (loadingToken.current === token) loadingToken.current = null; }
   }, [token]);
 
   useFocusEffect(useCallback(() => {
     live.current = true;
     setDrafts([]);
+    setLoaded(false);
+    setError('');
     void refresh();
     const poll = setInterval(() => { if (AppState.currentState === 'active') void refresh(); }, 8000);
     const foreground = AppState.addEventListener('change', (next) => {
@@ -59,17 +68,19 @@ export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
     return () => { live.current = false; clearInterval(poll); foreground.remove(); };
   }, [refresh]));
 
-  if (!all && drafts.length === 0) return null;
+  if (!token || (!all && drafts.length === 0 && !error)) return null;
   return <Card>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
         <Icon name="message" size={26} />
-        <ThemedText variant="heading">Drafts awaiting review · {drafts.length}</ThemedText>
+        <ThemedText variant="heading">Drafts awaiting review{loaded ? ` · ${drafts.length}` : ''}</ThemedText>
       </View>
       {!all && drafts.length > 3 ? <Button variant="quiet" title="View all" onPress={() => router.push('/whatsapp-drafts/index')} /> : null}
     </View>
-    {error ? <ThemedText accessibilityRole="alert">Could not refresh WhatsApp drafts. Try again.</ThemedText> : null}
-    {all && drafts.length === 0 ? <ThemedText>No WhatsApp drafts are waiting.</ThemedText> : null}
+    {error ? <ThemedText accessibilityRole="alert">{error}</ThemedText> : null}
+    {!loaded && !error ? <ThemedText>Checking WhatsApp drafts…</ThemedText> : null}
+    {all && loaded && !error && drafts.length === 0 ? <><ThemedText>No WhatsApp drafts are waiting. Entries already confirmed in WhatsApp appear in History.</ThemedText>
+      <Button variant="quiet" title="Open History" onPress={() => router.push('/history')} /></> : null}
     {(all ? drafts : drafts.slice(0, 3)).map((draft) => <Pressable key={draft.id}
       accessibilityRole="button" accessibilityLabel={`Review WhatsApp draft, ${draft.customerName || draft.description || 'details needed'}`}
       onPress={() => router.push({ pathname: '/whatsapp-drafts/[id]', params: { id: draft.id } })}
@@ -85,6 +96,6 @@ export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
         <ThemedText variant="small">{draft.paymentMethod || 'Method needed'}</ThemedText>
       </View>
     </Pressable>)}
-    {all ? <Button variant="quiet" title="Refresh drafts" onPress={() => void refresh()} /> : null}
+    {all || error ? <Button variant="quiet" title="Refresh drafts" onPress={() => void refresh()} /> : null}
   </Card>;
 }
