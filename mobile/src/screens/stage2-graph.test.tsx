@@ -59,7 +59,7 @@ test('loads persisted worker graph and displays the selected node relationships'
   await userEvent.setup().press(view.getByRole('button', { name: 'Choose transaction' }));
   await userEvent.setup().press(view.getByRole('button', { name: 'pending' }));
   expect(view.getByText(/pending ₹600/)).toBeOnTheScreen();
-  await userEvent.setup().press(view.getByRole('button', { name: /PAYMENT CLAIM Reported payment/ }));
+  await userEvent.setup().press(view.getByRole('button', { name: /Inspect Reported payment Reported payment/ }));
   await waitFor(() => expect(view.getByText('CASH · REPORTED_RECEIVED')).toBeOnTheScreen());
   await userEvent.setup().press(view.getByRole('button', { name: 'Request response about this payment' }));
   await waitFor(() => expect(createPaymentConfirmationLink).toHaveBeenCalledWith('worker-token', workId, 'pay-1', 'en'));
