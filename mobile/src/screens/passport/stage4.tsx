@@ -49,8 +49,15 @@ export function Stage4Passport() {
     const [g, c] = await Promise.all([listGrants(token), listClarifications(token)]);
     setGrants(g); setClarifications(c);
   };
-  useEffect(() => { refresh().catch(() => setError('Could not load sharing history.')); }, [token]);
-  useEffect(() => { setPreview(null); setCreated(null); setConsent(false); }, [months, sections, recipient, purpose, expiry]);
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    Promise.all([listGrants(token), listClarifications(token)])
+      .then(([g, c]) => { if (active) { setGrants(g); setClarifications(c); } })
+      .catch(() => { if (active) setError('Could not load sharing history.'); });
+    return () => { active = false; };
+  }, [token]);
+  const invalidatePreview = () => { setPreview(null); setCreated(null); setConsent(false); };
   const showPreview = async () => {
     if (!valid || !token) return;
     setBusy(true); setError('');
@@ -89,12 +96,12 @@ export function Stage4Passport() {
   const accessUrl = created?.url || created?.access_url;
   return <StackScreen>
     <ThemedText>Choose what a reviewer can see. Your recorded financial history remains under your control.</ThemedText>
-    <Choices label="Reporting period" value={months} onChange={setMonths} options={[{ value: '3', label: '3 months' }, { value: '6', label: '6 months' }, { value: '12', label: '12 months' }]} />
+    <Choices label="Reporting period" value={months} onChange={v => { setMonths(v); invalidatePreview(); }} options={[{ value: '3', label: '3 months' }, { value: '6', label: '6 months' }, { value: '12', label: '12 months' }]} />
     <ThemedText variant="small">{start} to {end}</ThemedText>
-    <ManyChoices label="Information to share" value={sections} onChange={setSections} options={allSections.map(([value, label]) => ({ value, label }))} />
-    <Field label="Intended recipient" value={recipient} onChangeText={setRecipient} maxLength={100} />
-    <Field label="Purpose" value={purpose} onChangeText={setPurpose} maxLength={120} />
-    <Choices label="Access expires after" value={expiry} onChange={setExpiry} options={[{ value: '24', label: '1 day' }, { value: '72', label: '3 days' }, { value: '168', label: '7 days' }]} />
+    <ManyChoices label="Information to share" value={sections} onChange={v => { setSections(v); invalidatePreview(); }} options={allSections.map(([value, label]) => ({ value, label }))} />
+    <Field label="Intended recipient" value={recipient} onChangeText={v => { setRecipient(v); invalidatePreview(); }} maxLength={100} />
+    <Field label="Purpose" value={purpose} onChangeText={v => { setPurpose(v); invalidatePreview(); }} maxLength={120} />
+    <Choices label="Access expires after" value={expiry} onChange={v => { setExpiry(v); invalidatePreview(); }} options={[{ value: '24', label: '1 day' }, { value: '72', label: '3 days' }, { value: '168', label: '7 days' }]} />
     <Button title="Preview selected information" onPress={showPreview} disabled={!valid || busy} />
     {preview && <>
       <ThemedText variant="heading">Financial passport preview</ThemedText>
