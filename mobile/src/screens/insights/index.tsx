@@ -26,6 +26,7 @@ import { monthOf, toDay } from '@/utils/dates';
 import { formatMoney } from '@/utils/money';
 
 import { SeasonsView } from './seasons';
+import { Stage3Insights } from './stage3';
 
 async function load(db: SQLiteDatabase) {
   const month = monthOf(toDay(new Date()));
@@ -46,7 +47,7 @@ const views = ['viewOverview', 'viewTrends', 'viewSeasons', 'viewForecast'] as c
 
 export function Insights() {
   const signedIn = Boolean(useSession((state) => state.session));
-  return signedIn ? <FinancialInsights /> : <LocalInsights />;
+  return signedIn ? <Stage3Insights /> : <LocalInsights />;
 }
 
 function FinancialInsights() {
