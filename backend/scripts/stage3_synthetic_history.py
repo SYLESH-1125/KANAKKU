@@ -2,7 +2,7 @@
 import json
 from datetime import date
 from pathlib import Path
-from uuid import uuid5, NAMESPACE_DNS
+from uuid import NAMESPACE_DNS, uuid5
 
 
 def fixture() -> dict:

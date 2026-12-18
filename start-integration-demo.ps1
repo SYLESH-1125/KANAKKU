@@ -1,0 +1,43 @@
+# Run from a normal PowerShell terminal. Keeps all data and services inside this worktree.
+$ErrorActionPreference = 'Stop'
+$integration = Split-Path -Parent $MyInvocation.MyCommand.Path
+$primary = 'C:\Users\SANJAY S\Downloads\kanakku'
+$py = Join-Path $primary '.tools\python313\python.exe'
+$backend = Join-Path $integration 'backend'
+$mobile = Join-Path $integration 'mobile'
+$lan = (Get-NetIPAddress -InterfaceAlias 'Wi-Fi' -AddressFamily IPv4 -ErrorAction Stop |
+    Where-Object { $_.IPAddress -notlike '169.254*' } | Select-Object -First 1).IPAddress
+if (-not $lan) { throw 'Connect this computer to Wi-Fi before starting the phone demo.' }
+$env:PYTHONPATH = @($backend, (Join-Path $primary 'backend\.venv\Lib\site-packages'),
+    (Join-Path $primary '.tools\voice-site'), (Join-Path $env:LOCALAPPDATA 'KANAKKU\integration-deps')) -join ';'
+$env:KANAKKU_DATABASE_URL = ''
+$env:KANAKKU_LOCAL_DATABASE_DIR = Join-Path $backend 'var\integration-demo-postgres'
+$env:KANAKKU_FILES_DIR = Join-Path $backend 'var\integration-demo-files'
+$env:KANAKKU_DEMO_MODE = 'true'
+$env:KANAKKU_ENABLE_LOCAL_ASR = 'false'
+$env:KANAKKU_CORS_ORIGINS = "http://$lan`:8095,http://localhost:8095,http://127.0.0.1:8095"
+$env:EXPO_PUBLIC_API_URL = "http://$lan`:8015"
+$env:EXPO_PUBLIC_API_PORT = '8015'
+$env:REACT_NATIVE_PACKAGER_HOSTNAME = $lan
+$env:EXPO_NO_TELEMETRY = '1'
+$env:PYTHONDONTWRITEBYTECODE = '1'
+if (-not (Test-Path -LiteralPath (Join-Path $mobile 'node_modules\.bin\expo.cmd'))) {
+    throw 'Mobile dependencies are unavailable. Prepare an isolated dependency resolution first.'
+}
+Set-Location -LiteralPath $backend
+& $py -m app.db.migrate
+if ($LASTEXITCODE -ne 0) { throw 'Database migration failed.' }
+& $py -m scripts.seed_integration_demo
+if ($LASTEXITCODE -ne 0) { throw 'Integration demo seed failed.' }
+if (Get-NetTCPConnection -LocalPort 8015 -State Listen -ErrorAction SilentlyContinue) {
+    throw 'Port 8015 is occupied. Stop only the process you own before retrying.'
+}
+if (Get-NetTCPConnection -LocalPort 8095 -State Listen -ErrorAction SilentlyContinue) {
+    throw 'Port 8095 is occupied. Stop only the process you own before retrying.'
+}
+$backendProcess = Start-Process -FilePath $py -ArgumentList @('-m','uvicorn','app.main:app','--host','0.0.0.0','--port','8015') -WorkingDirectory $backend -WindowStyle Hidden -PassThru
+Write-Host "Backend PID $($backendProcess.Id): http://$lan`:8015"
+Write-Host "Phone and computer must share Wi-Fi. Expo will start at exp://$lan`:8095"
+Write-Host 'Choose Explore demo workspace, then Nila for the 24-month intelligence journey.'
+Set-Location -LiteralPath $mobile
+& (Join-Path $mobile 'node_modules\.bin\expo.cmd') start --lan --port 8095

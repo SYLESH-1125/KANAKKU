@@ -1,5 +1,5 @@
-from types import SimpleNamespace
 import asyncio
+from types import SimpleNamespace
 
 from app.services import stage3_ai
 

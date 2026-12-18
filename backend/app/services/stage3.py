@@ -38,7 +38,6 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
     selected = [r for r in rows if (d := _day(r.get('activity_date'))) and start <= d <= end]
     selected_work = [r for r in selected if r['kind'] == 'WORK' and r.get('status') != 'CANCELLED']
     expenses = [r for r in selected if r['kind'] == 'EXPENSE']
-    movements = [r for r in selected if r['kind'] == 'MOVEMENT']
     # A work row is a service value; payment claims are cash. Movements are kept separate
     # because transfers, loans and repayments are not earned income.
     receipt_rows = []
@@ -163,11 +162,11 @@ def analyze(rows: list[dict], profile: dict, start: date, end: date,
             'months': month_list, 'occupations': dict(occupation), 'payment_methods': dict(methods),
             'occupation_insights': occupied, 'seasonality': seasonal,
             'receipts': receipt_rows,
-            'expenses': [dict(id=r['id'], date=r.get('activity_date'), category=r.get('category'),
-                              amount_paise=r.get('amount_paise'), description=r.get('description')) for r in expenses],
-            'collections': [dict(id=r['id'], date=r.get('activity_date'),
-                occupation=r.get('occupation'), pending_paise=r.get('pending_paise'),
-                received_paise=r.get('received_paise'), partial=bool(r.get('received_paise') and r.get('pending_paise')))
+            'expenses': [{'id': r['id'], 'date': r.get('activity_date'), 'category': r.get('category'),
+                          'amount_paise': r.get('amount_paise'), 'description': r.get('description')} for r in expenses],
+            'collections': [{'id': r['id'], 'date': r.get('activity_date'),
+                'occupation': r.get('occupation'), 'pending_paise': r.get('pending_paise'),
+                'received_paise': r.get('received_paise'), 'partial': bool(r.get('received_paise') and r.get('pending_paise'))}
                 for r in selected_work if (r.get('pending_paise') or 0) > 0],
             'stability': {'average_recorded_monthly_paise': round(mean(observed)) if observed else None,
                           'median_recorded_monthly_paise': round(median(observed)) if observed else None,
@@ -288,13 +287,13 @@ def answer(question: str, data: dict) -> dict:
         records = sorted(data['collections'], key=lambda r: r['pending_paise'] or 0, reverse=True)
         response = f"Recorded pending payments: {money(o['pending_paise'])} across {len(records)} work records."
         ids = [r['id'] for r in records]
-    elif any(s in q for s in ('spend', 'expense', 'செலவு')):
-        response = f"Business expenses: {money(o['business_expenses_paise'])}; personal expenses: {money(o['personal_expenses_paise'])}."
-        ids = data['record_ids']
-    elif any(s in q for s in ('cash flow', 'cashflow', 'கையிருப்பு')):
+    elif any(s in q for s in ('cash flow', 'cashflow', 'surplus', 'remaining', 'கையிருப்பு')):
         largest = max(data['expenses'], key=lambda x: x['amount_paise'] or 0, default=None)
         reason = f" Largest recorded expense: {money(largest['amount_paise'])}." if largest and 'why' in q else ''
         response = f"Recorded business cash flow: {money(o['net_business_cash_flow_paise'])}. After personal expenses: {money(o['recorded_remaining_cash_flow_paise'])}. Pending on selected work: {money(o['pending_paise'])}.{reason} Missing cash transactions may change this."
+        ids = data['record_ids']
+    elif any(s in q for s in ('spend', 'expense', 'செலவு')):
+        response = f"Business expenses: {money(o['business_expenses_paise'])}; personal expenses: {money(o['personal_expenses_paise'])}."
         ids = data['record_ids']
     elif any(name.casefold() in q for name in data['occupations']):
         name, values = next((name, values) for name, values in data['occupations'].items() if name.casefold() in q)

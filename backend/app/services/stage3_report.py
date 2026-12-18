@@ -1,7 +1,7 @@
 """Private, worker-scoped Stage 3 report projection and PDF rendering."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from html import escape
 from io import BytesIO
 from pathlib import Path
@@ -10,10 +10,10 @@ from uuid import uuid4
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
+from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 SECTIONS = (
     'worker_profile', 'income_overview', 'occupation_breakdown', 'monthly_income',
@@ -80,7 +80,7 @@ def build_report(data: dict, *, sections: list[str] | None = None,
     household = readiness.get('household_assessment') if include_household and readiness.get('household_authorized') else None
     content['authorized_household_summary'] = [['Assessment availability', 'Authorized' if household else 'Not available']]
     return {'schema_version': 1, 'report_id': str(uuid4()),
-            'generated_at': datetime.now(timezone.utc).isoformat(),
+            'generated_at': datetime.now(UTC).isoformat(),
             'source_snapshot_version': data.get('schema_version'), 'period': data['period'],
             'sections': [{'key': key, 'title': key.replace('_', ' ').title(), 'rows': content[key]}
                          for key in chosen],

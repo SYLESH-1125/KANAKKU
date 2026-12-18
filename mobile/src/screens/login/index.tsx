@@ -31,7 +31,7 @@ export function Login() {
   const db = useSQLiteContext();
   const router = useRouter();
   const [step, setStep] = useState<Step>({ at: 'number' });
-  const [number, setNumber] = useState(__DEV__ ? ({ meena: '9000000001', arun: '9000000002', ramesh: '9000000003' } as Record<string, string>)[demo ?? ''] ?? '' : '');
+  const [number, setNumber] = useState(__DEV__ ? ({ meena: '9000000001', arun: '9000000002', ramesh: '9000000003', nila: '9000000004' } as Record<string, string>)[demo ?? ''] ?? '' : '');
   const [agreed, setAgreed] = useState<(typeof agreements)[number][]>([]);
   const [code, setCode] = useState('');
   const [tried, setTried] = useState(false);

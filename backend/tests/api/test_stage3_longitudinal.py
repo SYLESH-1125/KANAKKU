@@ -1,7 +1,6 @@
 """Persist the isolated longitudinal fixture through authenticated Stage 1 captures."""
 import json
-from datetime import UTC, datetime
-from uuid import uuid5, NAMESPACE_DNS
+from uuid import NAMESPACE_DNS, uuid5
 
 from scripts.stage3_synthetic_history import fixture
 
