@@ -7,6 +7,7 @@ from uuid import uuid5, NAMESPACE_DNS
 
 def fixture() -> dict:
     rows = []
+    payments = {}
     for year in (2025, 2026):
         for month in range(1, 13):
             if (year, month) in {(2025, 7), (2026, 2)}:
@@ -21,12 +22,26 @@ def fixture() -> dict:
                              'work_value_paise': value, 'received_paise': received,
                              'pending_paise': value-received, 'deductions_paise': 8000 if index == 2 else 0,
                              'evidence_count': 1 if month % 3 else 0})
+                payments[identifier] = [{'id': str(uuid5(NAMESPACE_DNS, f'{identifier}-payment')),
+                                         'status': 'REPORTED_RECEIVED',
+                                         'paid_at': date(year, month, 15).isoformat(),
+                                         'allocated_paise': received,
+                                         'method': ('UPI', 'CASH', 'BANK_TRANSFER')[index]}]
             rows.append({'id': str(uuid5(NAMESPACE_DNS, f'stage3-expense-{year}-{month}')),
                          'kind': 'EXPENSE', 'activity_date': date(year, month, 16).isoformat(),
                          'category': 'BUSINESS_EXPENSE', 'amount_paise': 45000 + month * 1300})
+            rows.append({'id': str(uuid5(NAMESPACE_DNS, f'stage3-personal-{year}-{month}')),
+                         'kind': 'EXPENSE', 'activity_date': date(year, month, 18).isoformat(),
+                         'category': 'HOUSEHOLD_EXPENSE', 'amount_paise': 24000 + month * 600})
+            rows.append({'id': str(uuid5(NAMESPACE_DNS, f'stage3-transfer-{year}-{month}')),
+                         'kind': 'MOVEMENT', 'activity_date': date(year, month, 20).isoformat(),
+                         'category': 'INTERNAL_TRANSFER', 'direction': 'IN', 'amount_paise': 50000})
     return {'synthetic': True, 'fixture_version': 1, 'label': 'Stage 3 isolated longitudinal demo',
             'warning': 'No baseline worker or database is modified. Missing months are unrecorded.',
-            'history': rows}
+            'history': rows, 'payments': payments,
+            'profile': {'schema_version': 2, 'worker_id': 'synthetic-stage3-worker',
+                        'established_canonical_receipts_paise': 0,
+                        'unresolved_payment_identity_count': 0, 'limitations': [], 'findings': []}}
 
 
 if __name__ == '__main__':
