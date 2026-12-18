@@ -20,3 +20,13 @@ export type Clarification = { id: string; grant_id: string; question: string; re
 export const listClarifications = (token: string) => request<Clarification[]>('/stage4/clarifications', { token });
 export const respondClarification = (token: string, id: string, response: string, decline = false) =>
   request<unknown>(`/stage4/clarifications/${encodeURIComponent(id)}/respond`, { token, method: 'POST', json: { response, decline } });
+
+export type Opportunity = { id: string; name: string; category: string; description: string; status: string; why: string[]; requirements_supported: string[]; information_needed: string[]; known_mismatches: string[]; documents: string[]; source: string; source_note: string };
+export type Preparation = { opportunity_id: string; saved: boolean; documents_ready: string[]; passport_prepared: boolean; official_route_opened: boolean; worker_reported_submission: boolean; worker_reported_follow_up: boolean; status_source: string };
+export const getOpportunities = (token: string, age?: string, state?: string) => request<Opportunity[]>(`/stage4/opportunities?${age ? `age=${encodeURIComponent(age)}&` : ''}${state ? `state=${encodeURIComponent(state)}` : ''}`, { token });
+export const getPreparations = (token: string) => request<Preparation[]>('/stage4/preparations', { token });
+export const putPreparation = (token: string, id: string, body: Omit<Preparation, 'opportunity_id' | 'status_source'>) => request<Preparation>(`/stage4/preparations/${encodeURIComponent(id)}`, { token, method: 'PUT', json: body });
+export type LoanIllustration = { monthly_repayment_paise: number; total_repayment_paise: number; total_interest_paise: number; recorded_average_monthly_receipts_paise: number | null; illustrative_monthly_business_expenses_paise: number | null; existing_obligations_paise: number | null; illustrative_residual_cash_flow_paise: number | null; recorded_months: number; missing_information: string[]; disclaimer: string };
+export type SavingsIllustration = { monthly_contribution_paise: number; recorded_average_monthly_receipts_paise: number | null; share_of_recorded_monthly_receipts: string | null; irregular_income_tip: string; assumptions: string[] };
+export const illustrateLoan = (token: string, body: { amount_paise: number; annual_rate_percent: number; months: number; existing_monthly_obligations_paise: number | null }) => request<LoanIllustration>('/stage4/loan/illustration', { token, method: 'POST', json: body });
+export const illustrateSavings = (token: string, body: { target_paise: number; months: number; already_saved_paise: number }) => request<SavingsIllustration>('/stage4/savings/illustration', { token, method: 'POST', json: body });
