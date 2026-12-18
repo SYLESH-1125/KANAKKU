@@ -308,7 +308,8 @@ def add_payment(
 def create_confirmation_link(
     work_id: UUID, body: ConfirmationLinkCreate, db: Db, worker: Worker
 ) -> ConfirmationLink:
-    link, _ = stage1_confirmations.create_link(db, worker, work_id, body.language)
+    link, _ = stage1_confirmations.create_link(db, worker, work_id, body.language,
+                                                replace_pending=body.replace_pending)
     return link
 
 
@@ -316,10 +317,18 @@ def create_confirmation_link(
 def create_payment_confirmation_link(
     work_id: UUID, payment_id: UUID, body: ConfirmationLinkCreate, db: Db, worker: Worker
 ) -> ConfirmationLink:
-    link, _ = stage1_confirmations.create_link(db, worker, work_id, body.language, payment_id)
+    link, _ = stage1_confirmations.create_link(db, worker, work_id, body.language,
+                                                payment_id, body.replace_pending)
     return link
 
 
 @router.get("/work-events/{work_id}/confirmation-status", response_model=ConfirmationStatus)
 def get_confirmation_status(work_id: UUID, db: Db, worker: Worker) -> ConfirmationStatus:
     return stage1_confirmations.worker_status(db, worker, work_id)
+
+
+@router.get("/work-events/{work_id}/payments/{payment_id}/confirmation-status",
+            response_model=ConfirmationStatus)
+def get_payment_confirmation_status(work_id: UUID, payment_id: UUID,
+                                    db: Db, worker: Worker) -> ConfirmationStatus:
+    return stage1_confirmations.worker_status(db, worker, work_id, payment_id)

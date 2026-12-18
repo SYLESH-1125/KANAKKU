@@ -131,6 +131,35 @@ def test_work_split_payment_settlement_and_customer_acknowledgment(client, log_i
     assert status.json()["status"] == "RESPONDED"
     assert status.json()["response"] == "CONFIRMED"
 
+    payment_id = detail.json()["payments"][0]["id"]
+    scoped = f"/api/v1/stage1/work-events/{work_id}/payments/{payment_id}"
+    payment_link = client.post(f"{scoped}/confirmation-links", json={"language": "en"}, headers=headers)
+    assert payment_link.status_code == 201
+    duplicate = client.post(f"{scoped}/confirmation-links", json={"language": "en"}, headers=headers)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["code"] == "CONFIRMATION_PENDING"
+    assert client.get(payment_link.json()["path"]).status_code == 200
+    pending = client.get(f"{scoped}/confirmation-status", headers=headers).json()
+    assert pending["status"] == "AWAITING_RESPONSE" and pending["expiresAt"]
+    answered = client.post(payment_link.json()["path"], data={"response": "DISPUTED"})
+    assert answered.status_code == 200
+    assert client.get(payment_link.json()["path"]).status_code == 410
+    resolved = client.get(f"{scoped}/confirmation-status", headers=headers).json()
+    assert resolved["status"] == "RESPONDED" and resolved["response"] == "DISPUTED"
+    repeated = client.post(f"{scoped}/confirmation-links", json={"language": "en"}, headers=headers)
+    assert repeated.status_code == 409
+    assert repeated.json()["error"]["code"] == "CONFIRMATION_ALREADY_RESPONDED"
+    assert client.get(f"{scoped}/confirmation-status", headers=other_worker).status_code == 404
+
+    another_payment = detail.json()["payments"][1]["id"]
+    another_scope = f"/api/v1/stage1/work-events/{work_id}/payments/{another_payment}"
+    first = client.post(f"{another_scope}/confirmation-links", json={"language": "en"}, headers=headers)
+    replacement = client.post(f"{another_scope}/confirmation-links",
+                              json={"language": "en", "replacePending": True}, headers=headers)
+    assert first.status_code == replacement.status_code == 201
+    assert client.get(first.json()["path"]).status_code == 410
+    assert client.get(replacement.json()["path"]).status_code == 200
+
     with db.cursor() as cursor:
         assert cursor.execute(
             "select count(*) from work_events where id = %s",
