@@ -73,7 +73,13 @@ def test_two_year_fixture_through_postgres_and_stage3_api(client, log_in):
     assert sum(data['payment_methods'].values()) == data['overview']['received_paise']
     assert '2025-07' not in {m['month'] for m in data['months']}
     assert '2026-02' not in {m['month'] for m in data['months']}
+    question = client.post('/api/v1/stage3/ask', headers=auth,
+                           json={'question': 'Who owes me money?', 'start': '2025-01-01',
+                                 'end': '2026-12-31', 'use_ai': False})
+    assert question.status_code == 200, question.text
+    assert question.json()['supporting_work_ids']
+    assert '₹8,721.00' in question.json()['answer']
     print('STAGE3_PERSISTED_DEMO=' + json.dumps({
         'overview': data['overview'], 'payment_methods': data['payment_methods'],
         'seasonality': data['seasonality'], 'occupation_count': len(data['occupations']),
-        'recorded_months': len(data['months'])}))
+        'recorded_months': len(data['months']), 'assistant_answer': question.json()['answer']}))

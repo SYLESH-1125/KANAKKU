@@ -24,6 +24,8 @@ Stage 3 reads all Stage 1 history rows; the current endpoint is not paginated. W
 
 Persisted result: work value ₹1,10,480; received ₹99,999; pending ₹8,721; business expenses ₹11,811; personal expenses ₹6,162; net business cash flow ₹88,188; platform deductions ₹1,760. Payment methods: UPI ₹40,581, cash ₹36,350, bank ₹23,068. The analyzer found repeated high receipts in April, October and November, and repeated low receipts in August across 2025 and 2026. January also met the threshold. The two unrecorded months were excluded.
 
+The authenticated deterministic assistant answered “Who owes me money?” with: “Recorded pending payments: ₹8,721.00 across 38 work records.” Its response included supporting work IDs.
+
 The actual synthetic PDF is `demo_assets/stage3-synthetic-report.pdf` (four pages). Text extraction and first-page visual inspection passed. The rupee glyph rendered; Tamil worker-name text survived extraction, while Tamil shaping was not visually checked.
 
 The full backend suite passed 282 tests. Focused Stage 3 unit/API/PostgreSQL tests passed 7 tests. Full mobile TypeScript typecheck and ESLint passed; Jest passed 261 tests in 33 suites; Expo web export succeeded. A junction in `mobile/node_modules` points to the primary dependency directory; do not install through it. The backend uses the known Python at primary `.tools/python313/python.exe`, with Stage 3 backend first on `PYTHONPATH`, followed by Stage 3 `.tools/stage3-report`, primary backend `.venv/Lib/site-packages`, and primary `.tools/voice-site`. ReportLab 4.4.9 is declared in backend requirements. No model download was done.
