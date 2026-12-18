@@ -3,6 +3,8 @@ import { View, type StyleProp, type ImageStyle, type ViewStyle } from 'react-nat
 import Svg, { Path } from 'react-native-svg';
 
 import { useColors, useLook } from '@/theme';
+import { useSession } from '@/account/session';
+import { demoPersonaForPhone } from '@/demo/personas';
 
 // Drawn by design/character/render.py, which holds the model and every pose.
 const poses = {
@@ -41,9 +43,11 @@ type Props = { pose: keyof typeof poses; height: number; width: number; style?: 
 /** KANAKKU's helper. Only ever decoration: the words beside it say everything. */
 export function Character({ pose, height, width, style }: Props) {
   const officer = useLook((look) => look.officer);
+  const phone = useSession((state) => state.session?.phone);
+  const persona = __DEV__ ? demoPersonaForPhone(phone) : undefined;
   return (
     <Image
-      source={poses[pose][officer]}
+      source={poses[pose][persona?.portrait ?? officer]}
       contentFit="contain"
       contentPosition="bottom"
       loading="eager"
