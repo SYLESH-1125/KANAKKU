@@ -451,6 +451,13 @@ export const migrations = [
   );
   CREATE INDEX stage1_capture_queue_state ON stage1_capture_queue(state, created_at);
   `,
+  `
+  -- Older captures have no proven worker owner. Preserve them on the device,
+  -- but never send them under a later authenticated session.
+  ALTER TABLE stage1_capture_queue ADD COLUMN worker_id TEXT;
+  CREATE INDEX stage1_capture_queue_worker_state
+    ON stage1_capture_queue(worker_id, state, created_at);
+  `,
 ];
 
 export async function migrate(db: SQLiteDatabase): Promise<void> {

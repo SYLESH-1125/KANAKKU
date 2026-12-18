@@ -1,4 +1,4 @@
-import { render, userEvent, waitFor } from '@testing-library/react-native';
+import { act, render, userEvent, waitFor } from '@testing-library/react-native';
 
 import { createPaymentConfirmationLink } from '@/api/stage1';
 import { getHouseholdTrustGraph, getTrustGraph, getTrustGraphWork, getWorkerTrustGraph } from '@/api/stage2';
@@ -68,4 +68,20 @@ test('loads persisted worker graph and displays the selected node relationships'
   await waitFor(() => expect(getWorkerTrustGraph).toHaveBeenCalledWith('worker-token'));
   await userEvent.setup().press(view.getByRole('button', { name: 'Household' }));
   await waitFor(() => expect(getHouseholdTrustGraph).toHaveBeenCalledWith('worker-token'));
+});
+
+test('late graph response from another worker cannot appear after switching accounts', async () => {
+  let finishOld: ((rows: typeof work[]) => void) | undefined;
+  (getTrustGraphWork as jest.Mock).mockImplementation((token: string) => token === 'worker-token'
+    ? new Promise((resolve) => { finishOld = resolve; })
+    : Promise.resolve([]));
+  const view = await render(<TrustGraphScreen />, { wrapper: ({ children }) => <I18nProvider>{children}</I18nProvider> });
+  await waitFor(() => expect(finishOld).toBeDefined());
+  await act(async () => {
+    useSession.setState({ session: { token: 'second-token', workerId: 'worker-2', phone: '+919000000002' } });
+  });
+  await waitFor(() => expect(getTrustGraphWork).toHaveBeenCalledWith('second-token'));
+  await act(async () => { finishOld?.([work]); });
+  expect(view.queryByText('Saved record map · version 1')).toBeNull();
+  expect(view.queryByRole('button', { name: 'Choose transaction' })).toBeNull();
 });

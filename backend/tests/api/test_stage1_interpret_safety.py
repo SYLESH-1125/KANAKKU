@@ -23,6 +23,21 @@ def test_complete_split_payment_is_fast_but_missing_work_value_is_not_safe(clien
     result = incomplete.json()
     assert result["candidate"]["agreedAmountPaise"] is None
     assert result["safeForWorkCapture"] is False
+    assert result["reviewReasons"]
+
+
+def test_incomplete_spoken_work_returns_serialized_actionable_draft(client, log_in):
+    response = client.post(
+        "/api/v1/stage1/interpret/text",
+        headers=log_in(),
+        json={"text": "Lakshmi blouse stitching 5000 rupees", "language": "en"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["candidate"]["agreedAmountPaise"] is None
+    assert result["safeForWorkCapture"] is False
+    assert result["reviewReasons"]
+    assert response.headers["content-type"].startswith("application/json")
 
 
 def test_web_voice_correlation_header_is_allowed(client):

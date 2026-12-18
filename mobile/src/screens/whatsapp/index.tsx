@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Linking, View } from 'react-native';
 
 import { useSession } from '@/account/session';
@@ -22,6 +22,11 @@ const safeNumber = (phone: string) => `+91 •••••• ${phone.slice(-4)}
 
 /** Ownership is proved only by a signed inbound Meta message from the selected number. */
 export function WhatsAppScreen() {
+  const token = useSession((state) => state.session)?.token;
+  return <WorkerWhatsAppScreen key={token ?? 'signed-out'} />;
+}
+
+function WorkerWhatsAppScreen() {
   const session = useSession((state) => state.session);
   const { t, language } = useI18n();
   const [state, setState] = useState<WhatsAppState>();
@@ -34,7 +39,23 @@ export function WhatsAppScreen() {
   const [problem, setProblem] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
   const token = session?.token;
+  const previousToken = useRef(token);
   const chosenNumber = choice === 'registered' ? session?.phone : parsePhone(another);
+
+  // This screen may remain mounted while the authenticated demo worker changes.
+  // A linking code and number must never be shown under the next worker's session.
+  useEffect(() => {
+    if (previousToken.current === token) return;
+    previousToken.current = token;
+    setState(undefined);
+    setCode(undefined);
+    setExpiresAt(0);
+    setSecondsLeft(0);
+    setChoice('registered');
+    setAnother('');
+    setReplacing(false);
+    setProblem(null);
+  }, [token]);
 
   const describeError = (error: unknown) => {
     if (!(error instanceof ApiError)) return 'Could not reach the backend. Try again.';

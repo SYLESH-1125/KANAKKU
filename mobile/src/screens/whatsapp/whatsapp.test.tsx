@@ -80,6 +80,16 @@ test('linking status refreshes automatically while the code is waiting', async (
   expect(await screen.findByText('Connected')).toBeOnTheScreen();
 });
 
+test('a pending linking code is cleared when the authenticated worker changes', async () => {
+  const user = userEvent.setup();
+  await open();
+  await user.press(await screen.findByRole('button', { name: 'Get linking code' }));
+  expect(screen.getByText('482913')).toBeOnTheScreen();
+  await act(async () => { useSession.setState({ session: { token: 'other', workerId: 'other-worker', phone: '+919876543211' } }); });
+  expect(screen.queryByText('482913')).not.toBeOnTheScreen();
+  expect(await screen.findByRole('button', { name: 'Get linking code' })).toBeOnTheScreen();
+});
+
 test('a linked number can be unlinked', async () => {
   linked = true;
   const user = userEvent.setup();

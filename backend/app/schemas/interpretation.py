@@ -75,6 +75,7 @@ class InterpretTextResponse(Model):
     validation_issues: list[str] = Field(default_factory=list)
     model_used: str | None = None
     safe_for_work_capture: bool = False
+    review_reasons: list[str] = Field(default_factory=list)
     provider: Literal["RULES", "OLLAMA", "GROQ"]
     fallback_reason: str | None = None
     requires_worker_review: Literal[True] = True

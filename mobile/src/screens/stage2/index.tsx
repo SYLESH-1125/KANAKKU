@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, useFocusEffect } from 'expo-router';
 import { View } from 'react-native';
 
@@ -18,8 +18,15 @@ const options: { choice: InboxChoice; label: string }[] = [
 ];
 
 export function Stage2Inbox() {
+  const token = useSession((state) => state.session)?.token;
+  return <WorkerStage2Inbox key={token ?? 'signed-out'} />;
+}
+
+function WorkerStage2Inbox() {
   const styles = useStyles();
   const token = useSession((state) => state.session)?.token;
+  const tokenRef = useRef(token);
+  useEffect(() => { tokenRef.current = token; }, [token]);
   const [actions, setActions] = useState<InboxAction[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState('');
@@ -27,11 +34,12 @@ export function Stage2Inbox() {
   const refresh = useCallback(async () => {
     if (!token) return;
     try {
-      setActions(await getStage2Inbox(token));
+      const rows = await getStage2Inbox(token);
+      if (tokenRef.current !== token) return;
+      setActions(rows);
       setProblem('');
     } catch {
-      setProblem('Could not load actions. Your saved financial records are unchanged. Try again when connected.');
-      setActions([]);
+      if (tokenRef.current === token) setProblem('Could not load actions. Your saved financial records are unchanged. Try again when connected.');
     }
   }, [token]);
 
@@ -41,11 +49,10 @@ export function Stage2Inbox() {
     if (!token) return;
     let active = true;
     void getStage2Inbox(token).then((rows) => {
-      if (active) setActions(rows);
+      if (active && tokenRef.current === token) setActions(rows);
     }).catch(() => {
-      if (active) {
+      if (active && tokenRef.current === token) {
         setProblem('Could not load actions. Your saved financial records are unchanged. Try again when connected.');
-        setActions([]);
       }
     });
     return () => { active = false; };
@@ -56,11 +63,11 @@ export function Stage2Inbox() {
     setBusy(action.id);
     try {
       await respondToInboxAction(token, action, choice);
-      await refresh();
+      if (tokenRef.current === token) await refresh();
     } catch {
-      setProblem('Your response was not confirmed. Refresh before retrying.');
+      if (tokenRef.current === token) setProblem('Your response was not confirmed. Refresh before retrying.');
     } finally {
-      setBusy(null);
+      if (tokenRef.current === token) setBusy(null);
     }
   };
 
@@ -74,7 +81,7 @@ export function Stage2Inbox() {
         <Button variant="secondary" title="View my TrustGraph" onPress={() => router.push('/stage2-graph')} />
         {problem ? <ThemedText accessibilityRole="alert">{problem}</ThemedText> : null}
         {!token ? <ThemedText>Sign in to view your actions.</ThemedText> : null}
-        {token && actions === null ? <ThemedText>Loading actions…</ThemedText> : null}
+        {token && actions === null && !problem ? <ThemedText>Loading actions…</ThemedText> : null}
         {actions?.length === 0 ? <ThemedText>No actions need attention.</ThemedText> : null}
         {actions?.map((action) => (
           <Card key={action.id} tone={action.reason_code.includes('MISMATCH') || action.reason_code.includes('DISPUTE') ? 'yellow' : 'plain'}>

@@ -28,9 +28,9 @@ type Props = {
 };
 
 const copy = {
-  en: { title: 'Tell us about your work', record: 'Start recording', stop: 'Stop and transcribe', cancel: 'Discard recording', play: 'Play recording', pause: 'Pause playback', retry: 'Try this recording again', transcribe: 'Review these words', use: 'Use this draft', preparing: 'Preparing your recording…', transcribing: 'Transcribing your words…', interpreting: 'Understanding your entry…', review: 'Check every amount and payment before saving.', transcript: 'Your words (you can edit them)', manual: 'You can type your words here if recording is unavailable.', error: 'We could not process the recording. Try this recording again or enter your words.', permission: 'Microphone access was not given. Type your words or enter the work manually.' },
-  ta: { title: 'உங்கள் வேலையைச் சொல்லுங்கள்', record: 'பதிவைத் தொடங்கு', stop: 'நிறுத்தி உரையாக மாற்று', cancel: 'பதிவை நீக்கு', play: 'பதிவை இயக்கு', pause: 'இயக்கத்தை நிறுத்து', retry: 'இதே பதிவை மீண்டும் முயற்சி செய்', transcribe: 'இந்த உரையைச் சரிபார்க்கவும்', use: 'இந்த வரைவைப் பயன்படுத்து', preparing: 'பதிவைத் தயாரிக்கிறது…', transcribing: 'உங்கள் பேச்சை எழுத்தாக்குகிறது…', interpreting: 'பதிவைப் புரிந்துகொள்கிறது…', review: 'சேமிப்பதற்கு முன் தொகைகளையும் பணப் பதிவுகளையும் சரிபார்க்கவும்.', transcript: 'உங்கள் சொற்கள் (திருத்தலாம்)', manual: 'பதிவு செய்ய முடியாவிட்டால் இங்கே எழுதலாம்.', error: 'பதிவைச் செயலாக்க முடியவில்லை. இதே பதிவை மீண்டும் முயற்சி செய்யவும் அல்லது எழுதவும்.', permission: 'மைக்ரோஃபோன் அனுமதி இல்லை. இங்கே எழுதவும் அல்லது கைமுறையாகப் பதிவு செய்யவும்.' },
-  hi: { title: 'अपने काम के बारे में बताएं', record: 'रिकॉर्डिंग शुरू करें', stop: 'रोकें और लिखित रूप में बदलें', cancel: 'रिकॉर्डिंग हटाएँ', play: 'रिकॉर्डिंग सुनें', pause: 'प्लेबैक रोकें', retry: 'इसी रिकॉर्डिंग को फिर आज़माएँ', transcribe: 'इन शब्दों की जाँच करें', use: 'इस मसौदे का उपयोग करें', preparing: 'रिकॉर्डिंग तैयार हो रही है…', transcribing: 'आपकी आवाज़ लिखी जा रही है…', interpreting: 'आपकी बात समझी जा रही है…', review: 'सहेजने से पहले सभी राशियाँ जाँचें।', transcript: 'आपके शब्द (संपादित करें)', manual: 'रिकॉर्डिंग उपलब्ध न हो तो यहाँ लिखें।', error: 'रिकॉर्डिंग नहीं पढ़ सके। इसे फिर आज़माएँ या अपने शब्द लिखें।', permission: 'माइक्रोफ़ोन की अनुमति नहीं है। यहाँ लिखें या हाथ से दर्ज करें।' },
+  en: { title: 'Tell us about your work', record: 'Start recording', stop: 'Stop and transcribe', cancel: 'Discard recording', stopProcessing: 'Stop processing and edit', play: 'Play recording', pause: 'Pause playback', retry: 'Try this recording again', transcribe: 'Review these words', use: 'Use this draft', preparing: 'Preparing your recording…', transcribing: 'Transcribing your words…', interpreting: 'Understanding your entry…', review: 'Check every amount and payment before saving.', transcript: 'Your words (you can edit them)', manual: 'You can type your words here if recording is unavailable.', error: 'We could not process the recording. Try this recording again or enter your words.', timeout: 'This is taking too long. Your recording and words are still here. Edit the words and try again.', permission: 'Microphone access was not given. Type your words or enter the work manually.' },
+  ta: { title: 'உங்கள் வேலையைச் சொல்லுங்கள்', record: 'பதிவைத் தொடங்கு', stop: 'நிறுத்தி உரையாக மாற்று', cancel: 'பதிவை நீக்கு', stopProcessing: 'நிறுத்தி உரையைத் திருத்து', play: 'பதிவை இயக்கு', pause: 'இயக்கத்தை நிறுத்து', retry: 'இதே பதிவை மீண்டும் முயற்சி செய்', transcribe: 'இந்த உரையைச் சரிபார்க்கவும்', use: 'இந்த வரைவைப் பயன்படுத்து', preparing: 'பதிவைத் தயாரிக்கிறது…', transcribing: 'உங்கள் பேச்சை எழுத்தாக்குகிறது…', interpreting: 'பதிவைப் புரிந்துகொள்கிறது…', review: 'சேமிப்பதற்கு முன் தொகைகளையும் பணப் பதிவுகளையும் சரிபார்க்கவும்.', transcript: 'உங்கள் சொற்கள் (திருத்தலாம்)', manual: 'பதிவு செய்ய முடியாவிட்டால் இங்கே எழுதலாம்.', error: 'பதிவைச் செயலாக்க முடியவில்லை. இதே பதிவை மீண்டும் முயற்சி செய்யவும் அல்லது எழுதவும்.', timeout: 'இதற்கு அதிக நேரமாகிறது. பதிவு இங்கே உள்ளது. சொற்களைத் திருத்தி மீண்டும் முயலவும்.', permission: 'மைக்ரோஃபோன் அனுமதி இல்லை. இங்கே எழுதவும் அல்லது கைமுறையாகப் பதிவு செய்யவும்.' },
+  hi: { title: 'अपने काम के बारे में बताएं', record: 'रिकॉर्डिंग शुरू करें', stop: 'रोकें और लिखित रूप में बदलें', cancel: 'रिकॉर्डिंग हटाएँ', stopProcessing: 'रोकें और शब्द सुधारें', play: 'रिकॉर्डिंग सुनें', pause: 'प्लेबैक रोकें', retry: 'इसी रिकॉर्डिंग को फिर आज़माएँ', transcribe: 'इन शब्दों की जाँच करें', use: 'इस मसौदे का उपयोग करें', preparing: 'रिकॉर्डिंग तैयार हो रही है…', transcribing: 'आपकी आवाज़ लिखी जा रही है…', interpreting: 'आपकी बात समझी जा रही है…', review: 'सहेजने से पहले सभी राशियाँ जाँचें।', transcript: 'आपके शब्द (संपादित करें)', manual: 'रिकॉर्डिंग उपलब्ध न हो तो यहाँ लिखें।', error: 'रिकॉर्डिंग नहीं पढ़ सके। इसे फिर आज़माएँ या अपने शब्द लिखें।', timeout: 'इसमें बहुत समय लग रहा है। रिकॉर्डिंग और शब्द यहीं हैं। शब्द सुधारकर फिर कोशिश करें।', permission: 'माइक्रोफ़ोन की अनुमति नहीं है। यहाँ लिखें या हाथ से दर्ज करें।' },
 } satisfies Record<Language, Record<string, string>>;
 
 const stages = {
@@ -132,14 +132,14 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       const recordingUri = recorder.uri;
       if (!recordingUri) throw new Error('RECORDING_FILE_MISSING');
       if (Platform.OS !== 'web' && new File(recordingUri).size === 0) throw new Error('EMPTY_RECORDING');
-      if (id !== requestId.current) return;
+      if (id !== requestId.current) { voiceLog(voiceRequestId, 'late_transcription_ignored'); return; }
       setCaptured(true);
       setUri(recordingUri);
       setProcessing('transcribing');
       const transcriptionStarted = performance.now();
       voiceLog(voiceRequestId, 'transcription_started');
       const result = await transcribeVoice(token, recordingUri, controller.signal, voiceRequestId);
-      if (id !== requestId.current) return;
+      if (id !== requestId.current) { voiceLog(voiceRequestId, 'late_interpretation_ignored'); return; }
       voiceLog(voiceRequestId, 'transcription_completed', transcriptionStarted);
       setTranscript(result.transcript);
       setProcessing('interpreting');
@@ -152,12 +152,13 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       setInterpretation(interpreted);
       setCandidate(interpreted.candidate);
       setValidationIssues(interpreted.validationIssues);
+      voiceLog(voiceRequestId, `draft_state_applied state=${interpreted.safeForWorkCapture ? 'READY_FOR_REVIEW' : 'NEEDS_CLARIFICATION'}`);
       voiceLog(voiceRequestId, 'draft_ready', totalStarted);
     } catch (error) {
-      if (id === requestId.current) { voiceError(voiceRequestId, 'processing_failed', error); setError(words.error); }
+      if (id === requestId.current) { voiceError(voiceRequestId, 'processing_failed', error); setError(error instanceof ApiError && error.code === 'NETWORK_TIMEOUT' ? words.timeout : words.error); }
     } finally {
       stopping.current = false;
-      if (id === requestId.current) { setBusy(false); setProcessing(null); activeRequest.current = null; }
+      if (activeRequest.current === controller) { setBusy(false); setProcessing(null); activeRequest.current = null; }
     }
   }, [recorder, token, language, incomeStreamId, words]);
 
@@ -177,23 +178,24 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
     try {
       voiceLog(voiceRequestId, 'transcription_retry_started');
       const result = await transcribeVoice(token, uri, controller.signal, voiceRequestId);
-      if (id !== requestId.current) return;
+      if (id !== requestId.current) { voiceLog(voiceRequestId, 'late_transcription_ignored'); return; }
       voiceLog(voiceRequestId, 'transcription_completed', totalStarted);
       setTranscript(result.transcript);
       setProcessing('interpreting');
       const interpretationStarted = performance.now();
       const interpreted = await interpretCaptureText(token, result.transcript, language, incomeStreamId, controller.signal, voiceRequestId);
-      if (id !== requestId.current) return;
+      if (id !== requestId.current) { voiceLog(voiceRequestId, 'late_interpretation_ignored'); return; }
       voiceLog(voiceRequestId, `interpretation_completed provider=${interpreted.provider} model=${interpreted.modelUsed ?? 'none'}`, interpretationStarted);
       reviewedText.current = result.transcript;
       setInterpretation(interpreted);
       setCandidate(interpreted.candidate);
       setValidationIssues(interpreted.validationIssues);
+      voiceLog(voiceRequestId, `draft_state_applied state=${interpreted.safeForWorkCapture ? 'READY_FOR_REVIEW' : 'NEEDS_CLARIFICATION'}`);
       voiceLog(voiceRequestId, 'draft_ready', totalStarted);
     } catch (error) {
-      if (id === requestId.current) { voiceError(voiceRequestId, 'retry_failed', error); setError(words.error); }
+      if (id === requestId.current) { voiceError(voiceRequestId, 'retry_failed', error); setError(error instanceof ApiError && error.code === 'NETWORK_TIMEOUT' ? words.timeout : words.error); }
     } finally {
-      if (id === requestId.current) { setBusy(false); setProcessing(null); activeRequest.current = null; }
+      if (activeRequest.current === controller) { setBusy(false); setProcessing(null); activeRequest.current = null; }
     }
   };
 
@@ -223,16 +225,25 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       setInterpretation(interpreted);
       setCandidate(interpreted.candidate);
       setValidationIssues(interpreted.validationIssues);
+      voiceLog('manual', `draft_state_applied state=${interpreted.safeForWorkCapture ? 'READY_FOR_REVIEW' : 'NEEDS_CLARIFICATION'}`);
     } catch (error) {
-      if (id === requestId.current) { voiceError('manual', 'interpretation_failed', error); setError(words.error); }
+      if (id === requestId.current) { voiceError('manual', 'interpretation_failed', error); setError(error instanceof ApiError && error.code === 'NETWORK_TIMEOUT' ? words.timeout : words.error); }
     } finally {
-      if (id === requestId.current) { setBusy(false); setProcessing(null); activeRequest.current = null; }
+      if (activeRequest.current === controller) { setBusy(false); setProcessing(null); activeRequest.current = null; }
     }
   };
 
   const useDraft = () => {
     if (!candidate || !interpretation || transcript.trim() !== reviewedText.current) return;
     onUseDraft(transcript, interpretation);
+  };
+
+  const stopProcessing = () => {
+    requestId.current += 1;
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    setBusy(false);
+    setProcessing(null);
   };
 
   const discard = async () => {
@@ -289,6 +300,7 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
         })}
         {busy ? <ThemedText variant="small" role="status">{elapsed}s · {elapsed >= 10 ? words.manual : words[processing ?? 'preparing']}</ThemedText> : null}
       </View> : null}
+      {busy && !recorderState.isRecording ? <Button variant="quiet" title={words.stopProcessing} onPress={stopProcessing} /> : null}
       {uri && !recorderState.isRecording ? (
         <Button variant="quiet" title={playerStatus.playing ? words.pause : words.play} onPress={() => playerStatus.playing ? player.pause() : player.play()} />
       ) : null}
@@ -303,6 +315,8 @@ export function VoiceCapture({ token, language, incomeStreamId, onUseDraft }: Pr
       {candidate ? (
         <View style={styles.review}>
           <ThemedText variant="bodyStrong">{words.review}</ThemedText>
+          {!interpretation?.safeForWorkCapture ? <ThemedText role="alert">{language === 'ta' ? 'சேமிப்பதற்கு முன் விடுபட்ட விவரங்களைச் சரிபார்த்து நிரப்பவும்.' : language === 'hi' ? 'सहेजने से पहले छूटी हुई जानकारी जाँचें और भरें।' : 'Some details need your review before saving.'}</ThemedText> : null}
+          {interpretation?.reviewReasons?.map((reason) => <ThemedText key={reason}>{reason}</ThemedText>)}
           {candidate.customerName ? <ThemedText>Customer: {candidate.customerName}</ThemedText> : null}
           {candidate.workDescription ? <ThemedText>Service: {candidate.workDescription}</ThemedText> : null}
           {candidate.agreedAmountPaise !== null ? <ThemedText>Total: ₹{(candidate.agreedAmountPaise / 100).toFixed(2)}</ThemedText> : null}

@@ -6,6 +6,8 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, File, Form, Header, Path, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
+from starlette.background import BackgroundTask
 
 from app.api.deps import AppSettings, Db, Worker
 from app.core.errors import Problem
@@ -93,7 +95,7 @@ def save_movement(body: MovementCaptureCreate, db: Db, worker: Worker) -> Simple
 async def interpret_text_candidate(
     body: InterpretTextRequest, db: Db, worker: Worker, settings: AppSettings,
     request_id: Annotated[UUID | None, Header(alias="X-Voice-Request-ID")] = None,
-) -> InterpretTextResponse:
+) -> Response:
     if body.income_stream_id is not None and db.execute(
         "select 1 from income_streams where worker_id = %s and id = %s and archived_at is null",
         (worker, body.income_stream_id),
@@ -137,24 +139,49 @@ async def interpret_text_candidate(
         and not (set(candidate.unresolved_fields) & {"intent", "agreed_amount", "customer", "service", "payment"})
         and all(payment.status in {"REPORTED_RECEIVED", "PENDING"} for payment in candidate.payments)
     )
+    safe = candidate.intent in safe_intents and complete_work and not validation_issues and not candidate.conflicting_fields
+    review_reasons: list[str] = []
+    if not safe:
+        labels = {
+            "customer": "Add the customer name.", "service": "Choose the work or service.",
+            "agreed_amount": "Enter the agreed work amount.", "payment": "Check the payment details.",
+            "intent": "Choose what kind of activity this is.",
+        }
+        review_reasons = [labels[field] for field in dict.fromkeys(candidate.unresolved_fields) if field in labels]
+        if candidate.agreed_amount_paise is None and labels["agreed_amount"] not in review_reasons:
+            review_reasons.append(labels["agreed_amount"])
+        if not candidate.customer_name and labels["customer"] not in review_reasons:
+            review_reasons.append(labels["customer"])
+        if not candidate.work_description and labels["service"] not in review_reasons:
+            review_reasons.append(labels["service"])
+        if candidate.intent not in safe_intents:
+            review_reasons.append("Review the activity type before recording work.")
+        if candidate.conflicting_fields or validation_issues:
+            review_reasons.append("Check details that do not agree with the recording.")
+        if not review_reasons:
+            review_reasons.append("Complete the missing work and payment details before saving.")
     if settings.is_development:
         _voice_log.info("[VALIDATION][%s] draft_ready safe=%s issues=%d total_ms=%d", correlation,
-                        candidate.intent in safe_intents and complete_work and not validation_issues and not candidate.conflicting_fields,
+                        safe,
                         len(validation_issues), round((time.perf_counter() - started) * 1000))
-    return InterpretTextResponse(
+    response = InterpretTextResponse(
         candidate=candidate,
         raw_model_candidate=raw_model_candidate,
         validation_issues=validation_issues,
         model_used=model_used,
-        safe_for_work_capture=(
-            candidate.intent in safe_intents
-            and complete_work
-            and not validation_issues
-            and not candidate.conflicting_fields
-        ),
+        safe_for_work_capture=safe,
+        review_reasons=review_reasons,
         provider=provider,
         fallback_reason=fallback,
     )
+    # Serialize before returning so a malformed provider result cannot leave the
+    # client waiting after the draft-ready diagnostic.
+    serialized = response.model_dump_json(by_alias=True)
+    if settings.is_development:
+        _voice_log.info("[VOICE][%s] response_serialized bytes=%d total_ms=%d", correlation,
+                        len(serialized), round((time.perf_counter() - started) * 1000))
+    sent = BackgroundTask(_voice_log.info, "[VOICE][%s] response_sent status=200", correlation) if settings.is_development else None
+    return Response(content=serialized, media_type="application/json", background=sent)
 
 
 @router.post("/voice/transcribe", response_model=TranscriptResponse, max_body_size=MAX_AUDIO_BYTES)

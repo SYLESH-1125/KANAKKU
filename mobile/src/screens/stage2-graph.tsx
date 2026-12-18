@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Pressable, Share, TextInput, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
@@ -19,10 +19,16 @@ const money = (paise: number | null | undefined) => paise == null ? 'Unknown' : 
 const readableDetail = (value: string) => value.replace(/(\d+) paise/g, (_, amount: string) => money(Number(amount)));
 
 export function TrustGraphScreen() {
+  const token = useSession((state) => state.session)?.token;
+  return <WorkerTrustGraphScreen key={token ?? 'signed-out'} />;
+}
+
+function WorkerTrustGraphScreen() {
   const { workId: requestedWorkId } = useLocalSearchParams<{ workId?: string }>();
   const styles = useStyles();
   const colors = useColors();
   const token = useSession((state) => state.session)?.token;
+  const tokenRef = useRef(token);
   const [works, setWorks] = useState<GraphWork[]>([]);
   const [workId, setWorkId] = useState('');
   const [scope, setScope] = useState<'transaction' | 'worker' | 'household'>('transaction');
@@ -38,20 +44,37 @@ export function TrustGraphScreen() {
   const [paymentLink, setPaymentLink] = useState<{ paymentId: string; url: string } | null>(null);
   const [showWorkPicker, setShowWorkPicker] = useState(false);
 
+  useEffect(() => {
+    tokenRef.current = token;
+    queueMicrotask(() => {
+      if (tokenRef.current !== token) return;
+      setWorks([]);
+      setGraph(null);
+      setSelected(null);
+      setPaymentLink(null);
+      setProblem('');
+      setWorkId('');
+      setScope('transaction');
+      setBusy(false);
+    });
+  }, [token]);
+
   const loadGraph = useCallback(async (id: string) => {
     if (!token || !id) return;
     setBusy(true);
     try {
       const result = await getTrustGraph(token, id);
+      if (tokenRef.current !== token) return;
       setGraph(result);
       setSelected(result.nodes[0] ?? null);
       setPaymentLink(null);
       setProblem('');
     } catch {
+      if (tokenRef.current !== token) return;
       setProblem('Could not load this saved relationship graph. Refresh when connected.');
       setGraph(null);
     } finally {
-      setBusy(false);
+      if (tokenRef.current === token) setBusy(false);
     }
   }, [token]);
 
@@ -65,13 +88,15 @@ export function TrustGraphScreen() {
     setBusy(true);
     try {
       const result = next === 'worker' ? await getWorkerTrustGraph(token) : await getHouseholdTrustGraph(token);
+      if (tokenRef.current !== token) return;
       setGraph(result);
       setSelected(result.nodes[0] ?? null);
       setProblem('');
     } catch {
+      if (tokenRef.current !== token) return;
       setGraph(null);
       setProblem(next === 'household' ? 'No saved household assessment is available.' : 'Could not load worker relationships.');
-    } finally { setBusy(false); }
+    } finally { if (tokenRef.current === token) setBusy(false); }
   }, [loadGraph, token, workId]);
 
   const refresh = useCallback(async () => {
@@ -79,6 +104,7 @@ export function TrustGraphScreen() {
     setBusy(true);
     try {
       const rows = await getTrustGraphWork(token);
+      if (tokenRef.current !== token) return;
       setWorks(rows);
       setProblem('');
       const chosen = rows.some((row) => row.work_event_id === workId) ? workId : rows[0]?.work_event_id ?? '';
@@ -87,9 +113,10 @@ export function TrustGraphScreen() {
       else if (scope === 'worker' || scope === 'household') await changeScope(scope);
       else setGraph(null);
     } catch {
+      if (tokenRef.current !== token) return;
       setProblem('Could not load saved work assessments. Your financial records are unchanged.');
     } finally {
-      setBusy(false);
+      if (tokenRef.current === token) setBusy(false);
     }
   }, [changeScope, loadGraph, scope, token, workId]);
 
@@ -99,7 +126,7 @@ export function TrustGraphScreen() {
     setGraph(null);
     setSelected(null);
     void getTrustGraphWork(token).then(async (rows) => {
-      if (!active) return;
+      if (!active || tokenRef.current !== token) return;
       setWorks(rows);
       const firstId = rows.find((row) => row.work_event_id === requestedWorkId)?.work_event_id ?? rows[0]?.work_event_id ?? '';
       setWorkId(firstId);
@@ -107,13 +134,13 @@ export function TrustGraphScreen() {
         const result = scope === 'worker' ? await getWorkerTrustGraph(token)
           : scope === 'household' ? await getHouseholdTrustGraph(token)
           : await getTrustGraph(token, firstId);
-        if (active) {
+        if (active && tokenRef.current === token) {
           setGraph(result);
           setSelected(result.nodes[0] ?? null);
         }
       }
     }).catch(() => {
-      if (active) setProblem('Could not load saved work assessments. Your financial records are unchanged.');
+      if (active && tokenRef.current === token) setProblem('Could not load saved work assessments. Your financial records are unchanged.');
     });
     return () => { active = false; };
   }, [requestedWorkId, scope, token]));

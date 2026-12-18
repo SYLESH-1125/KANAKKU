@@ -63,7 +63,7 @@ def _ollama_endpoint(settings: Settings) -> str:
 
 
 async def interpret_with_ollama(
-    text: str, settings: Settings, *, model_name: str | None = None
+    text: str, settings: Settings, *, model_name: str | None = None, request_id: str | None = None
 ) -> InterpretationCandidate:
     if not settings.enable_ollama:
         raise ProviderFailure("local_provider_disabled")
@@ -79,7 +79,10 @@ async def interpret_with_ollama(
         "format": InterpretationCandidate.model_json_schema(by_alias=True),
         "options": {"temperature": 0, "num_ctx": 4096, "num_predict": settings.ollama_max_output_tokens},
     }
+    queued_at = time.perf_counter()
     async with _OLLAMA_SLOTS:
+        queue_ms = round((time.perf_counter() - queued_at) * 1000)
+        inference_started = time.perf_counter()
         response = await asyncio.to_thread(
             _post_json,
             _ollama_endpoint(settings),
@@ -87,6 +90,17 @@ async def interpret_with_ollama(
             {},
             settings.ai_timeout_seconds,
         )
+    if settings.is_development:
+        timings = {
+            key: round(value / 1_000_000)
+            for key, value in response.items()
+            if key in {"load_duration", "prompt_eval_duration", "eval_duration"} and isinstance(value, int)
+        }
+        _log.info("[AI][%s] ollama_timing model=%s queue_ms=%d request_ms=%d load_ms=%s prompt_ms=%s generation_ms=%s",
+                  request_id or "local", model_name or settings.ollama_model, queue_ms,
+                  round((time.perf_counter() - inference_started) * 1000),
+                  timings.get("load_duration", "unknown"), timings.get("prompt_eval_duration", "unknown"),
+                  timings.get("eval_duration", "unknown"))
     message = response.get("message")
     if not isinstance(message, dict):
         raise ProviderFailure("provider_invalid_response")
@@ -191,7 +205,7 @@ async def interpret_text(
                 if settings.is_development:
                     _log.info("[AI][%s] model_inference_started model=%s", request_id or "local", model_name)
                 try:
-                    raw_candidate = await interpret_with_ollama(text, settings, model_name=model_name)
+                    raw_candidate = await interpret_with_ollama(text, settings, model_name=model_name, request_id=request_id)
                     candidate, issues = validate_model_candidate(text, rule_candidate, raw_candidate)
                     if settings.is_development:
                         _log.info("[AI][%s] model_inference_completed model=%s duration_ms=%d issues=%d", request_id or "local", model_name, round((time.perf_counter() - model_started) * 1000), len(issues))

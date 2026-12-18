@@ -59,7 +59,15 @@ async function send(path: string, options: Options): Promise<Response> {
 
 export async function request<T>(path: string, options: Options = {}): Promise<T> {
   const response = await send(path, options);
-  return (response.status === 204 ? undefined : await response.json()) as T;
+  if (__DEV__ && options.requestId) console.info(`[VOICE][${options.requestId}] http_response_received status=${response.status}`);
+  try {
+    const body = response.status === 204 ? undefined : await response.json();
+    if (__DEV__ && options.requestId) console.info(`[VOICE][${options.requestId}] response_parsed`);
+    return body as T;
+  } catch {
+    if (__DEV__ && options.requestId) console.info(`[VOICE][${options.requestId}] response_parse_failed`);
+    throw new ApiError('INVALID_SERVER_RESPONSE', response.status);
+  }
 }
 
 export async function download(path: string, token: string): Promise<Uint8Array<ArrayBuffer>> {

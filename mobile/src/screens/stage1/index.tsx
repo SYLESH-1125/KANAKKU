@@ -68,6 +68,11 @@ function validDay(value: string): string | undefined {
 
 /** Manual Stage 1 vertical slice: occupation → work → split receipts → durable claim. */
 export function Stage1Capture() {
+  const workerId = useSession((state) => state.session?.workerId);
+  return <WorkerStage1Capture key={workerId ?? 'signed-out'} />;
+}
+
+function WorkerStage1Capture() {
   const styles = useStyles();
   const { t, language } = useI18n();
   const router = useRouter();
@@ -75,6 +80,7 @@ export function Stage1Capture() {
   const db = useSQLiteContext();
   const session = useSession((state) => state.session);
   const token = session?.token;
+  const workerId = session?.workerId;
   const [templates, setTemplates] = useState<OccupationTemplate[]>([]);
   const [streams, setStreams] = useState<IncomeStream[]>([]);
   const [services, setServices] = useState<WorkerService[]>([]);
@@ -110,12 +116,16 @@ export function Stage1Capture() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
 
-  const refreshQueue = useCallback(async () => setQueue(await getStage1Captures(db)), [db]);
+  const refreshQueue = useCallback(async () => {
+    if (!workerId) return;
+    const rows = await getStage1Captures(db, workerId);
+    if (useSession.getState().session?.workerId === workerId) setQueue(rows);
+  }, [db, workerId]);
 
   const refreshReceivables = useCallback(async () => {
     if (!token) return;
     const rows = await getReceivables(token);
-    setReceivables(rows);
+    if (useSession.getState().session?.token === token) setReceivables(rows);
   }, [token]);
 
   useEffect(() => {
@@ -127,7 +137,7 @@ export function Stage1Capture() {
         setTemplates(nextTemplates);
         setStreams(nextStreams);
         setOccupation(nextTemplates[0]?.code ?? 'TAILOR');
-        setStreamId((current) => current || nextStreams[0]?.id || '');
+        setStreamId(nextStreams[0]?.id ?? '');
       })
       .catch(() => alive && setProblem(t('stage1Error')));
     return () => {
@@ -147,8 +157,13 @@ export function Stage1Capture() {
   }, [token, streamId]);
 
   useEffect(() => {
-    getStage1Captures(db).then(setQueue).catch(() => setQueue([]));
-  }, [db]);
+    if (!workerId) return;
+    let alive = true;
+    getStage1Captures(db, workerId)
+      .then((rows) => { if (alive) setQueue(rows); })
+      .catch(() => { if (alive) setQueue([]); });
+    return () => { alive = false; };
+  }, [db, workerId]);
 
   useEffect(() => {
     if (!token) return;
@@ -250,15 +265,16 @@ export function Stage1Capture() {
   }
 
   async function saveClaim() {
-    if (!token || !canSave || result || busy) return;
+    if (!token || !workerId || !canSave || result || busy) return;
     setBusy(true);
     setProblem('');
     setResult(null);
     const capture = makeCapture();
     try {
-      await saveStage1Capture(db, capture);
+      await saveStage1Capture(db, workerId, capture);
       const committed = await createWorkCapture(token, capture);
-      await markStage1CaptureSynced(db, capture.envelope.clientRequestId, committed);
+      await markStage1CaptureSynced(db, workerId, capture.envelope.clientRequestId, committed);
+      if (useSession.getState().session?.workerId !== workerId) return;
       setResult(committed);
       setConfirmationStatus(null);
       setConfirmationUrl('');
@@ -268,11 +284,11 @@ export function Stage1Capture() {
       await refreshQueue();
     } catch (error) {
       const message = error instanceof ApiError ? error.code : 'OFFLINE';
-      await markStage1CaptureFailed(db, capture.envelope.clientRequestId, message);
-      setProblem(t('stage1Error'));
+      await markStage1CaptureFailed(db, workerId, capture.envelope.clientRequestId, message);
+      if (useSession.getState().session?.workerId === workerId) setProblem(t('stage1Error'));
       await refreshQueue();
     } finally {
-      setBusy(false);
+      if (useSession.getState().session?.workerId === workerId) setBusy(false);
     }
   }
 
@@ -314,18 +330,19 @@ export function Stage1Capture() {
   }
 
   async function retryPending() {
-    if (!token) return;
+    if (!token || !workerId) return;
     setBusy(true);
-    for (const row of await getPendingStage1Captures(db)) {
+    for (const row of await getPendingStage1Captures(db, workerId)) {
+      if (useSession.getState().session?.workerId !== workerId) break;
       try {
         const committed = await createWorkCapture(token, readStage1Capture(row));
-        await markStage1CaptureSynced(db, row.client_request_id, committed);
+        await markStage1CaptureSynced(db, workerId, row.client_request_id, committed);
       } catch (error) {
-        await markStage1CaptureFailed(db, row.client_request_id, error instanceof ApiError ? error.code : 'OFFLINE');
+        await markStage1CaptureFailed(db, workerId, row.client_request_id, error instanceof ApiError ? error.code : 'OFFLINE');
       }
     }
     await refreshQueue();
-    setBusy(false);
+    if (useSession.getState().session?.workerId === workerId) setBusy(false);
   }
 
   async function chooseEvidence() {
@@ -447,7 +464,7 @@ export function Stage1Capture() {
         <Chips
           label={t('stage1Occupation')}
           value={streamId}
-          onChange={(value) => { markVoiceDraftEdited(); setStreamId(value); }}
+          onChange={(value) => { markVoiceDraftEdited(); setStreamId(value); setServiceId(''); setServiceName(''); }}
           options={streams.map((stream) => ({ value: stream.id, label: stream.label }))}
         />
       ) : (

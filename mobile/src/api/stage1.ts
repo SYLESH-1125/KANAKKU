@@ -35,6 +35,7 @@ export type InterpretTextResponse = {
   validationIssues: string[];
   modelUsed: string | null;
   safeForWorkCapture: boolean;
+  reviewReasons: string[];
   provider: 'RULES' | 'OLLAMA' | 'GROQ';
   fallbackReason: string | null;
   requiresWorkerReview: true;
@@ -211,21 +212,38 @@ export async function transcribeVoice(token: string, uri: string, signal?: Abort
   }
 }
 
-export const interpretCaptureText = (
+export const interpretCaptureText = async (
   token: string,
   text: string,
   language: 'ta' | 'hi' | 'en',
   incomeStreamId: string,
   signal?: AbortSignal,
   requestId?: string,
-) => request<InterpretTextResponse>('/stage1/interpret/text', {
-  method: 'POST',
-  token,
-  json: { text, language, incomeStreamId },
-  timeoutMs: 90_000,
-  signal,
-  requestId,
-});
+): Promise<InterpretTextResponse> => {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) controller.abort();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    deadline = setTimeout(() => {
+      controller.abort();
+      reject(new ApiError('NETWORK_TIMEOUT'));
+    }, 45_000);
+  });
+  try {
+    return await Promise.race([
+      request<InterpretTextResponse>('/stage1/interpret/text', {
+        method: 'POST', token, json: { text, language, incomeStreamId },
+        timeoutMs: 45_000, signal: controller.signal, requestId,
+      }),
+      timedOut,
+    ]);
+  } finally {
+    if (deadline) clearTimeout(deadline);
+    signal?.removeEventListener('abort', abort);
+  }
+};
 
 export const createIncomeStream = (token: string, occupationCode: string, label: string) =>
   request<IncomeStream>('/stage1/income-streams', {
