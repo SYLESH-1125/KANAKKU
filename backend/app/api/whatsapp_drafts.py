@@ -29,6 +29,7 @@ class DraftView(Model):
     suggested_occupation_code: str | None
     missing_fields: list[str]
     has_receipt: bool
+    work_event_id: UUID | None = None
 
 
 class DraftUpdate(Model):
@@ -49,8 +50,8 @@ class DraftConfirm(Model):
 
 
 @router.get("", response_model=list[DraftView])
-def list_drafts(db: Db, worker: Worker) -> list[dict]:
-    return whatsapp_drafts.list_open(db, worker)
+def list_drafts(db: Db, worker: Worker, include_saved: bool = False) -> list[dict]:
+    return whatsapp_drafts.list_open(db, worker, include_saved)
 
 
 @router.get("/{draft_id}", response_model=DraftView)

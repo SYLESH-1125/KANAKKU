@@ -503,6 +503,11 @@ def test_app_confirms_whatsapp_draft_against_existing_balance_without_new_work(c
     whatsapp_payments = [payment for payment in detail["payments"] if payment["source"] == "WHATSAPP"]
     assert len(whatsapp_payments) == 1
     assert whatsapp_payments[0]["allocated_paise"] == 50000
+    recent = client.get('/api/v1/whatsapp/drafts?include_saved=true', headers=linked).json()
+    assert len(recent) == 1
+    assert recent[0]['status'] == 'SAVED'
+    assert recent[0]['workEventId'] == str(work_id)
+    assert client.get('/api/v1/whatsapp/drafts', headers=linked).json() == []
 
 
 def test_missing_details_are_asked_for_one_at_a_time(client, linked, meta):

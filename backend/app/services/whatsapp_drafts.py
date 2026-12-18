@@ -51,13 +51,27 @@ def view(draft: whatsapp.Draft) -> dict:
     }
 
 
-def list_open(connection: Connection, worker: UUID) -> list[dict]:
+def list_open(connection: Connection, worker: UUID, include_saved: bool = False) -> list[dict]:
     with connection.cursor(row_factory=class_row(whatsapp.Draft)) as rows:
         drafts = rows.execute(
-            """select * from whatsapp_drafts where worker_id=%s and status='OPEN'
-               order by received_at desc limit 20""", (worker,),
+            """select * from whatsapp_drafts where worker_id=%s and
+               (status='OPEN' or (%s and status='SAVED'))
+               order by received_at desc limit 20""", (worker, include_saved),
         ).fetchall()
-    return [view(draft) for draft in drafts]
+    result = []
+    for draft in drafts:
+        item = view(draft)
+        if draft.status == "SAVED":
+            linked = connection.execute(
+                """select distinct a.work_event_id from source_observations s
+                   join payment_claims p on p.worker_id=s.worker_id and p.source_observation_id=s.id
+                   join allocation_claims a on a.worker_id=p.worker_id and a.payment_claim_id=p.id
+                   where s.worker_id=%s and s.source_record_reference=%s limit 1""",
+                (worker, draft.message_id),
+            ).fetchone()
+            item["work_event_id"] = linked[0] if linked else None
+        result.append(item)
+    return result
 
 
 def get_open(connection: Connection, worker: UUID, draft_id: UUID) -> dict:

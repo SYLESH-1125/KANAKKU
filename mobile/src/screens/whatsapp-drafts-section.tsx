@@ -71,20 +71,22 @@ export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
     return () => { live.current = false; clearInterval(poll); foreground.remove(); };
   }, [refresh, token]));
 
+  const pending = drafts.filter((draft) => draft.status === 'OPEN');
+  const saved = drafts.filter((draft) => draft.status === 'SAVED').slice(0, 3);
   if (!token || (!all && drafts.length === 0 && !error)) return null;
   return <Card>
     <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.xs, flex: 1 }}>
         <Icon name="message" size={26} />
-        <ThemedText variant="heading">Drafts awaiting review{loaded ? ` · ${drafts.length}` : ''}</ThemedText>
+        <ThemedText variant="heading">Drafts awaiting review{loaded ? ` · ${pending.length}` : ''}</ThemedText>
       </View>
       {!all && drafts.length > 3 ? <Button variant="quiet" title="View all" onPress={() => router.push('/whatsapp-drafts/index')} /> : null}
     </View>
     {error ? <ThemedText accessibilityRole="alert">{error}</ThemedText> : null}
     {!loaded && !error ? <ThemedText>Checking WhatsApp drafts…</ThemedText> : null}
-    {all && loaded && !error && drafts.length === 0 ? <><ThemedText>No WhatsApp drafts are waiting. Entries already confirmed in WhatsApp appear in History.</ThemedText>
+    {loaded && !error && pending.length === 0 ? <><ThemedText>No WhatsApp drafts are waiting. Entries already confirmed in WhatsApp appear in History.</ThemedText>
       <Button variant="quiet" title="Open History" onPress={() => router.push('/history')} /></> : null}
-    {(all ? drafts : drafts.slice(0, 3)).map((draft) => <Pressable key={draft.id}
+    {(all ? pending : pending.slice(0, 3)).map((draft) => <Pressable key={draft.id}
       accessibilityRole="button" accessibilityLabel={`Review WhatsApp draft, ${draft.customerName || draft.description || 'details needed'}`}
       onPress={() => router.push({ pathname: '/whatsapp-drafts/[id]', params: { id: draft.id } })}
       style={{ minHeight: 56, paddingVertical: spacing.xs, flexDirection: 'row', justifyContent: 'space-between', gap: spacing.sm }}>
@@ -98,6 +100,14 @@ export function WhatsAppDraftsSection({ all = false }: { all?: boolean }) {
         <ThemedText variant="bodyStrong">{draft.amountPaise == null ? 'Amount needed' : formatMoney(draft.amountPaise)}</ThemedText>
         <ThemedText variant="small">{draft.paymentMethod || 'Method needed'}</ThemedText>
       </View>
+    </Pressable>)}
+    {saved.length > 0 ? <ThemedText variant="bodyStrong">Recently saved from WhatsApp</ThemedText> : null}
+    {saved.map((entry) => <Pressable key={entry.id} accessibilityRole="button"
+      accessibilityLabel={`View saved WhatsApp entry, ${entry.customerName || entry.description || 'financial record'}`}
+      onPress={() => entry.workEventId ? router.push({ pathname: '/work/[id]', params: { id: entry.workEventId } }) : router.push('/history')}
+      style={{ minHeight: 48, paddingVertical: spacing.xs }}>
+      <ThemedText variant="bodyStrong">{entry.customerName || entry.description || 'Financial entry'}</ThemedText>
+      <ThemedText variant="small">Saved · {entry.amountPaise == null ? 'View record' : formatMoney(entry.amountPaise)} · View transaction</ThemedText>
     </Pressable>)}
     {all || error ? <Button variant="quiet" title="Refresh drafts" onPress={() => void refresh(true)} /> : null}
   </Card>;

@@ -15,6 +15,7 @@ export type WhatsAppDraft = {
   suggestedOccupationCode: string | null;
   missingFields: string[];
   hasReceipt: boolean;
+  workEventId?: string | null;
 };
 
 export type WhatsAppDraftEdit = {
@@ -28,7 +29,7 @@ export type WhatsAppDraftEdit = {
 };
 
 export const getWhatsAppDrafts = (token: string) =>
-  request<WhatsAppDraft[]>('/whatsapp/drafts', { token });
+  request<WhatsAppDraft[]>('/whatsapp/drafts?include_saved=true', { token });
 
 export const getWhatsAppDraft = (token: string, id: string) =>
   request<WhatsAppDraft>(`/whatsapp/drafts/${encodeURIComponent(id)}`, { token });

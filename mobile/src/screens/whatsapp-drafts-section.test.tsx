@@ -46,3 +46,18 @@ test('a missing server route is shown as unavailable, never an empty draft list'
   expect(globalThis.fetch).toHaveBeenCalledTimes(2);
   intervals.mockRestore();
 });
+
+test('confirmed WhatsApp entries remain discoverable as saved and open their work', async () => {
+  useSession.setState({ session: { token: 'worker-token', workerId: 'worker-1', phone: '+919000000001' } });
+  globalThis.fetch = jest.fn(async () => ({ ok: true, status: 200, json: async () => [{
+    id: 'saved-1', status: 'SAVED', customerName: 'Test customer', amountPaise: 50000,
+    workEventId: 'existing-work', receivedAt: new Date().toISOString(), missingFields: [],
+  }] })) as unknown as typeof fetch;
+  await render(<WhatsAppDraftsSection all />, {
+    wrapper: ({ children }) => <I18nProvider initial="en">{children}</I18nProvider>,
+  });
+  expect(await screen.findByText('Recently saved from WhatsApp')).toBeOnTheScreen();
+  expect(screen.getByText('Drafts awaiting review · 0')).toBeOnTheScreen();
+  await userEvent.setup().press(screen.getByRole('button', { name: /View saved WhatsApp entry/ }));
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/work/[id]', params: { id: 'existing-work' } });
+});
