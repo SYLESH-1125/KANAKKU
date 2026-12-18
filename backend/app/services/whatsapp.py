@@ -318,7 +318,10 @@ class Context:
         return words.get(name, TEXTS["en"][name]).format(**values)
 
     def say(self, *names: str) -> None:
-        if self.sender.send(_text(self.wa_id, "\n\n".join(self.text(name) for name in names))) is False:
+        payload = _text(self.wa_id, "\n\n".join(self.text(name) for name in names))
+        if strict := getattr(self.sender, "send_strict", None):
+            strict(payload)
+        elif self.sender.send(payload) is False:
             raise RuntimeError("WHATSAPP_REPLY_REJECTED")
 
 

@@ -12,6 +12,7 @@ from app.core.errors import Problem
 from app.schemas.account import Phone
 from app.schemas.base import Model
 from app.services import whatsapp
+from app.services.whatsapp_client import MetaDeliveryError
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
 log = logging.getLogger("kanakku.whatsapp")
@@ -160,11 +161,12 @@ def process_inbound(app: FastAPI, message_id: str) -> bool:
         return True
     except Exception as error:  # noqa: BLE001 - preserve the durable row for a bounded retry
         log.warning("WhatsApp inbound processing failed: %s", type(error).__name__)
+        error_code = error.code if isinstance(error, MetaDeliveryError) else "PROCESSING_FAILED"
         with app.state.pool.connection() as connection:
             connection.execute("""update whatsapp_messages set processing_status='FAILED',
                 attempts=attempts+1, next_attempt_at=now()+interval '15 seconds',
-                last_error_code='PROCESSING_FAILED' where id=%s and processing_status<>'DONE'""",
-                (message_id,))
+                last_error_code=%s where id=%s and processing_status<>'DONE'""",
+                (error_code, message_id))
         return False
 
 

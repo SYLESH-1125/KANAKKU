@@ -18,6 +18,14 @@ class MediaProblem(Exception):
     pass
 
 
+class MetaDeliveryError(Exception):
+    """A sanitized error code only; never carries the response body or message text."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
 def meta_error_code(reply: httpx.Response) -> object:
     """The number in Meta's error, never its text, which can repeat what was sent."""
     try:
@@ -34,6 +42,16 @@ class WhatsAppClient:
 
     def send(self, payload: dict) -> bool:
         """Sends one message and says whether Meta took it. A failure is logged, never raised."""
+        accepted, _ = self._send(payload)
+        return accepted
+
+    def send_strict(self, payload: dict) -> None:
+        """For durable inbound processing: failed replies roll back and retain the message."""
+        accepted, code = self._send(payload)
+        if not accepted:
+            raise MetaDeliveryError(code)
+
+    def _send(self, payload: dict) -> tuple[bool, str]:
         try:
             reply = httpx.post(
                 f"{self._api}/{self._number}/messages",
@@ -43,16 +61,18 @@ class WhatsAppClient:
             )
         except httpx.HTTPError as error:
             log.warning("WhatsApp reply not sent: %s", type(error).__name__)
-            return False
+            return False, "META_TRANSPORT"
         if reply.status_code >= 400:
             # Meta's error code says why, e.g. 131030: the number is not on the test list.
+            raw_code = meta_error_code(reply)
+            code = f"META_{raw_code}" if isinstance(raw_code, int) else "META_REJECTED"
             log.warning(
                 "WhatsApp reply refused with status %s, Meta error %s",
                 reply.status_code,
-                meta_error_code(reply),
+                raw_code,
             )
-            return False
-        return True
+            return False, code
+        return True, ""
 
     def media(self, media_id: str) -> bytes:
         """The bytes of a photo a worker sent, at most the size the receipt reader accepts."""

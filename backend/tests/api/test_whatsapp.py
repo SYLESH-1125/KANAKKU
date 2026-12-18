@@ -9,7 +9,7 @@ import pytest
 from app.api.whatsapp import process_inbound
 from app.schemas.receipt import ReceiptReading
 from app.services import whatsapp
-from app.services.whatsapp_client import MediaProblem
+from app.services.whatsapp_client import MediaProblem, MetaDeliveryError
 
 WORKER = "+919876543210"
 WA_ID = "919876543210"
@@ -231,6 +231,18 @@ def test_meta_rejection_keeps_inbound_link_message_retryable(client, log_in, met
     assert text(client, f"LINK {code['code']}").status_code == 200
     assert db.execute("select processing_status from whatsapp_messages").fetchone()[0] == "FAILED"
     assert db.execute("select count(*) from whatsapp_links").fetchone()[0] == 0
+
+
+def test_meta_error_code_is_saved_without_message_or_token(client, meta, db):
+    def rejected(_):
+        raise MetaDeliveryError("META_131030")
+    meta.send_strict = rejected
+    assert text(client, "Hi").status_code == 200
+    row = db.execute(
+        "select processing_status,last_error_code,payload from whatsapp_messages"
+    ).fetchone()
+    assert row[0:2] == ("FAILED", "META_131030")
+    assert row[2] is not None
 
 
 def test_two_workers_cannot_hold_pending_codes_for_one_sender(client, log_in):
