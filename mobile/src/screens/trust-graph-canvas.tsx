@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { PanResponder, Platform, Pressable, ScrollView, View } from 'react-native';
-import Svg, { G, Path, Polygon, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { G, Path, Polygon, Rect, Text as SvgText, TSpan } from 'react-native-svg';
 
 import { type TrustGraph, type TrustGraphNode } from '@/api/stage2';
 import { Button } from '@/components/button';
@@ -38,7 +38,12 @@ export function nodeCaption(node: TrustGraphNode): string {
     const paise = node.detail.match(/OCR amount: (\d+) paise/);
     if (paise) return `OCR ₹${(Number(paise[1]) / 100).toLocaleString('en-IN')}`;
   }
-  return node.label.length > 20 ? `${node.label.slice(0, 18)}…` : node.label;
+  return node.label.replace(/(\d+) paise/g, (_, amount: string) => `₹${(Number(amount) / 100).toLocaleString('en-IN')}`);
+}
+
+export function captionLines(label: string): string[] {
+  const lines = label.match(/.{1,26}(?:\s|$)|.{1,26}/g)?.map((line) => line.trim()) ?? [label];
+  return lines.length > 2 ? [lines[0], `${lines[1].slice(0, 23)}…`] : lines;
 }
 
 export function layout(graph: TrustGraph) {
@@ -101,7 +106,7 @@ export function TrustGraphCanvas({ graph: sourceGraph, selected, onSelect }: {
     element.addEventListener('wheel', wheel, { passive: false });
     return () => element.removeEventListener('wheel', wheel);
   }, []);
-  const [showEvidence, setShowEvidence] = useState(false);
+  const [showEvidence, setShowEvidence] = useState(sourceGraph.assessment_status !== 'WORKER_SCOPE' && sourceGraph.nodes.length <= 20);
   const [showRecords, setShowRecords] = useState(false);
   const workerOverview = sourceGraph.assessment_status === 'WORKER_SCOPE';
   const graph = useMemo(() => {
@@ -124,15 +129,18 @@ export function TrustGraphCanvas({ graph: sourceGraph, selected, onSelect }: {
       {workerOverview ? <Button variant="quiet" title={showRecords ? 'Show income sources only' : 'Expand work and payments'} onPress={() => { setShowRecords((value) => !value); setShowEvidence(false); }} /> : null}
       <View ref={viewport} {...gestures?.panHandlers} style={{ borderRadius: 16, overflow: 'hidden', backgroundColor: colors.paper, borderWidth: 1, borderColor: colors.surface }}>
       <ScrollView horizontal scrollEnabled={!pinching} nestedScrollEnabled accessibilityLabel="Financial relationship graph" style={{ maxHeight: 440 }}>
-        <ScrollView scrollEnabled={!pinching} nestedScrollEnabled style={{ maxHeight: 440 }}>
+        <ScrollView scrollEnabled={!pinching} nestedScrollEnabled style={{ width: width * zoom, height: 440 }} contentContainerStyle={{ minHeight: height * width / 360 * zoom }}>
           <Svg width={width * zoom} height={height * width / 360 * zoom} viewBox={`0 0 360 ${height}`}>
             {graph.edges.map((edge, index) => {
               const from = positions.get(edge.from_id);
               const to = positions.get(edge.to_id);
               if (!from || !to) return null;
               const arrowY = to.y - 48;
+              const adjacent = to.y - from.y === 125;
+              const lane = 25 + (index % 3) * 12;
               return <G key={`${edge.from_id}-${edge.to_id}-${index}`}><Path
-                d={`M ${from.x} ${from.y + 48} C ${from.x} ${(from.y + to.y) / 2}, ${to.x} ${(from.y + to.y) / 2}, ${to.x} ${to.y - 48}`} fill="none"
+                d={adjacent ? `M ${from.x} ${from.y + 48} L ${to.x} ${arrowY}`
+                  : `M ${from.x - 110} ${from.y} H ${lane} V ${arrowY - 12} H ${to.x} V ${arrowY}`} fill="none"
                 stroke={tone(edge.relationship)} strokeWidth={active.has(edge.from_id) && active.has(edge.to_id) ? 3 : 1.5}
                 strokeDasharray={edge.relationship === 'POSSIBLY_SAME_AS' ? '6 5' : undefined} />
                 <Polygon points={`${to.x - 4},${arrowY - 7} ${to.x + 4},${arrowY - 7} ${to.x},${arrowY}`} fill={tone(edge.relationship)} />
@@ -151,8 +159,10 @@ export function TrustGraphCanvas({ graph: sourceGraph, selected, onSelect }: {
               return <G key={node.id} onPress={() => onSelect(node)} accessibilityRole="button" accessibilityLabel={`${nodeTypeLabel(node.type)} ${node.label}`}>
                 <Rect x={point.x - 110} y={point.y - 48} width={220} height={96} rx={12}
                   fill={palette.fill} stroke={chosen ? colors.brand : palette.stroke} strokeWidth={chosen ? 3 : 1.5} />
-                <SvgText x={point.x} y={point.y - 9} fontSize={12} textAnchor="middle" fill="#344054">{nodeTypeLabel(node.type)}</SvgText>
-                <SvgText x={point.x} y={point.y + 10} fontSize={14} fontWeight="bold" textAnchor="middle" fill="#101828">{nodeCaption(node)}</SvgText>
+                <SvgText x={point.x} y={point.y - 23} fontSize={12} textAnchor="middle" fill="#344054">{nodeTypeLabel(node.type)}</SvgText>
+                <SvgText x={point.x} y={point.y} fontSize={14} fontWeight="bold" textAnchor="middle" fill="#101828">
+                  {captionLines(nodeCaption(node)).map((line, index) => <TSpan key={index} x={point.x} dy={index ? 19 : 0}>{line}</TSpan>)}
+                </SvgText>
 
               </G>;
             })}

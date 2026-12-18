@@ -7,6 +7,7 @@ import { I18nProvider } from '@/i18n';
 
 import { TrustGraphScreen } from './stage2-graph';
 import { nodeCaption } from './trust-graph-canvas';
+let mockRouteParams: { workId?: string } = {};
 
 jest.mock('@/api/stage2', () => ({
   getTrustGraphWork: jest.fn(),
@@ -17,7 +18,7 @@ jest.mock('@/api/stage2', () => ({
 jest.mock('@/api/stage1', () => ({ createPaymentConfirmationLink: jest.fn() }));
 jest.mock('expo-router', () => ({
   router: { push: jest.fn() },
-  useLocalSearchParams: () => ({}),
+  useLocalSearchParams: () => mockRouteParams,
   useFocusEffect: (effect: () => void) => jest.requireActual('react').useEffect(effect, [effect]),
 }));
 jest.mock('expo-router/react-navigation', () => ({ useHeaderHeight: () => 64 }));
@@ -42,12 +43,36 @@ const graph = {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRouteParams = {};
   useSession.setState({ session: { token: 'worker-token', workerId: 'worker-1', phone: '+919000000000' } });
   (getTrustGraphWork as jest.Mock).mockResolvedValue([work]);
   (getTrustGraph as jest.Mock).mockResolvedValue(graph);
   (getWorkerTrustGraph as jest.Mock).mockResolvedValue({ ...graph, assessment_status: 'WORKER_SCOPE' });
   (getHouseholdTrustGraph as jest.Mock).mockResolvedValue({ ...graph, assessment_status: 'HOUSEHOLD_DECLARATION' });
   (createPaymentConfirmationLink as jest.Mock).mockResolvedValue({ path: '/c/claim/demo-token', expiresAt: '2026-12-21T09:00:00Z' });
+});
+
+test('a requested transaction never silently falls back to the first listed record', async () => {
+  mockRouteParams = { workId: 'different-work' };
+  (getTrustGraph as jest.Mock).mockRejectedValue(new Error('Assessment unavailable'));
+  const view = await render(<TrustGraphScreen />, { wrapper: ({ children }) => <I18nProvider>{children}</I18nProvider> });
+  await waitFor(() => expect(getTrustGraph).toHaveBeenCalledWith('worker-token', 'different-work'));
+  await waitFor(() => expect(view.getByText(/selected graph is unavailable/)).toBeOnTheScreen());
+  expect(getTrustGraph).not.toHaveBeenCalledWith('worker-token', workId);
+  expect(view.queryByText('Saved record map · version 1')).toBeNull();
+});
+
+test('late income graph cannot overwrite the more recently selected household graph', async () => {
+  let finishIncome: ((value: typeof graph) => void) | undefined;
+  (getWorkerTrustGraph as jest.Mock).mockImplementation(() => new Promise((resolve) => { finishIncome = resolve; }));
+  (getHouseholdTrustGraph as jest.Mock).mockResolvedValue({ ...graph, aggregate_version: 9, assessment_status: 'HOUSEHOLD_DECLARATION' });
+  const view = await render(<TrustGraphScreen />, { wrapper: ({ children }) => <I18nProvider>{children}</I18nProvider> });
+  await waitFor(() => expect(view.getByText('Saved record map · version 1')).toBeOnTheScreen());
+  await userEvent.setup().press(view.getByRole('button', { name: 'My income' }));
+  await userEvent.setup().press(view.getByRole('button', { name: 'Household' }));
+  await waitFor(() => expect(view.getByText('Saved record map · version 9')).toBeOnTheScreen());
+  await act(async () => { finishIncome?.({ ...graph, aggregate_version: 4 }); });
+  expect(view.getByText('Saved record map · version 9')).toBeOnTheScreen();
 });
 
 test('loads persisted worker graph and displays the selected node relationships', async () => {
