@@ -3,7 +3,9 @@ $ErrorActionPreference = 'Stop'
 $integration = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Optional shared runtime checkout; defaults to this checkout for a fresh install.
 $primary = if ($env:KANAKKU_RUNTIME_ROOT) { $env:KANAKKU_RUNTIME_ROOT } else { $integration }
-$py = Join-Path $primary '.tools\python313\python.exe'
+$py = Join-Path $primary 'backend\.venv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $py)) { $py = Join-Path $primary '.tools\python313\python.exe' }
+if (-not (Test-Path -LiteralPath $py)) { throw 'Create backend/.venv and install backend/requirements-dev.txt first (see README).' }
 $backend = Join-Path $integration 'backend'
 $mobile = Join-Path $integration 'mobile'
 $lan = (Get-NetIPAddress -InterfaceAlias 'Wi-Fi' -AddressFamily IPv4 -ErrorAction Stop |
@@ -29,6 +31,12 @@ $env:PYTHONDONTWRITEBYTECODE = '1'
 if (-not (Test-Path -LiteralPath (Join-Path $mobile 'node_modules\.bin\expo.cmd'))) {
     throw 'Mobile dependencies are unavailable. Prepare an isolated dependency resolution first.'
 }
+# Check ports before migrations or demo seeding.
+foreach ($port in @(8015,8095)) {
+    if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) {
+        throw "Port $port is occupied. Keep the existing service running or stop it in its own terminal before starting this demo."
+    }
+}
 Set-Location -LiteralPath $backend
 & $py -c 'import reportlab; print("ReportLab", reportlab.Version)'
 if ($LASTEXITCODE -ne 0) { throw 'ReportLab is unavailable in the integration Python runtime.' }
@@ -36,6 +44,8 @@ if ($LASTEXITCODE -ne 0) { throw 'ReportLab is unavailable in the integration Py
 if ($LASTEXITCODE -ne 0) { throw 'Database migration failed.' }
 & $py -m scripts.seed_integration_demo
 if ($LASTEXITCODE -ne 0) { throw 'Integration demo seed failed.' }
+& $py -m scripts.seed_demo_whatsapp_drafts
+if ($LASTEXITCODE -ne 0) { throw 'Demo draft seed failed.' }
 & $py -m scripts.verify_integration_demo
 if ($LASTEXITCODE -ne 0) { throw 'Integration demo verification failed.' }
 & $py -m scripts.verify_analysis_demo

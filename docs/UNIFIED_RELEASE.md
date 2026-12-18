@@ -32,5 +32,13 @@ Model caches, virtual environments, node_modules, credentials, .env files and
 runtime databases are excluded. The local `.env.example` demo-mode override was
 not included; development demo mode remains an explicit runtime choice.
 
-Remote publication requires the owner's destination URL and branch. No remote
-was configured at release preparation, and no force push is intended.
+Remote destination: `git@github.com:SYLESH-1125/KHACK_STAR_DYNAMITE.git`, branch `main`.
+Remote checkpoint `70c35d4` was merged without conflicts, preserving the hackathon
+README and team information. SSH public-key acceptance succeeded, but signing
+requires the owner's interactive authentication. No force push is permitted.
+
+Fresh release-local database verification applied all 28 migration files (the two
+0017 migrations are distinct filenames), reproduced baseline totals, Nila's 66
+work records / 22 recorded months, and 13 Analysis Demo work records. Three open
+synthetic drafts were inserted and a second run preserved them without duplicates.
+No shared development database was modified. PowerShell startup syntax passed.
