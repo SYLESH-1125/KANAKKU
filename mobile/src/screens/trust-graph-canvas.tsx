@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { PanResponder, Platform, Pressable, ScrollView, View } from 'react-native';
 import Svg, { G, Path, Polygon, Rect, Text as SvgText } from 'react-native-svg';
 
 import { type TrustGraph, type TrustGraphNode } from '@/api/stage2';
 import { Button } from '@/components/button';
 import { ThemedText } from '@/components/themed-text';
-import { spacing } from '@/theme';
+import { spacing, useColors } from '@/theme';
+
+export const clampGraphZoom = (value: number) => Math.max(0.7, Math.min(3, value));
 
 const COLUMN: Record<string, number> = {
   WORKER: 0, OCCUPATION: 1, INCOME_STREAM: 2, COUNTERPARTY: 2,
@@ -62,6 +64,43 @@ export function TrustGraphCanvas({ graph: sourceGraph, selected, onSelect }: {
   onSelect: (node: TrustGraphNode) => void;
 }) {
   const [zoom, setZoom] = useState(1);
+  const colors = useColors();
+  const viewport = useRef<ComponentRef<typeof View>>(null);
+  const zoomRef = useRef(1);
+  const pinch = useRef({ distance: 0, zoom: 1 });
+  const [pinching, setPinching] = useState(false);
+  const changeZoom = (value: number) => { zoomRef.current = clampGraphZoom(value); setZoom(zoomRef.current); };
+  const [gestures, setGestures] = useState<ReturnType<typeof PanResponder.create> | null>(null);
+  useEffect(() => { setGestures(PanResponder.create({
+    onStartShouldSetPanResponder: (event) => event.nativeEvent.touches.length === 2,
+    onMoveShouldSetPanResponder: (event) => event.nativeEvent.touches.length === 2,
+    onStartShouldSetPanResponderCapture: (event) => event.nativeEvent.touches.length === 2,
+    onMoveShouldSetPanResponderCapture: (event) => event.nativeEvent.touches.length === 2,
+    onPanResponderGrant: (event) => {
+      const [a, b] = event.nativeEvent.touches;
+      if (!a || !b) return;
+      pinch.current = { distance: Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY), zoom: zoomRef.current };
+      setPinching(true);
+    },
+    onPanResponderMove: (event) => {
+      const [a, b] = event.nativeEvent.touches;
+      if (a && b && pinch.current.distance > 0) changeZoom(pinch.current.zoom * Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY) / pinch.current.distance);
+    },
+    onPanResponderRelease: () => setPinching(false),
+    onPanResponderTerminate: () => setPinching(false),
+  })); }, []);
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const element = viewport.current as unknown as HTMLElement | null;
+    if (!element?.addEventListener) return;
+    const wheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      changeZoom(zoomRef.current * Math.exp(-event.deltaY * 0.002));
+    };
+    element.addEventListener('wheel', wheel, { passive: false });
+    return () => element.removeEventListener('wheel', wheel);
+  }, []);
   const [showEvidence, setShowEvidence] = useState(false);
   const [showRecords, setShowRecords] = useState(false);
   const workerOverview = sourceGraph.assessment_status === 'WORKER_SCOPE';
@@ -80,11 +119,12 @@ export function TrustGraphCanvas({ graph: sourceGraph, selected, onSelect }: {
   return (
     <View style={{ gap: spacing.xs }} onLayout={(event) => setWidth(event.nativeEvent.layout.width || 320)}>
       <ThemedText variant="bodyStrong">Saved record map · version {graph.aggregate_version}</ThemedText>
-      <ThemedText variant="small">Tap a node to inspect its sources and relationships. Scroll to move through the graph.</ThemedText>
+      <ThemedText variant="small">Pinch to zoom · swipe to explore · tap a record for details.{Platform.OS === 'web' ? ' Ctrl + scroll also zooms.' : ''}</ThemedText>
       <Button variant="quiet" title={showEvidence ? 'Collapse evidence' : 'Expand supporting evidence'} onPress={() => setShowEvidence((value) => !value)} />
       {workerOverview ? <Button variant="quiet" title={showRecords ? 'Show income sources only' : 'Expand work and payments'} onPress={() => { setShowRecords((value) => !value); setShowEvidence(false); }} /> : null}
-      <ScrollView horizontal accessibilityLabel="Financial relationship graph" style={{ maxHeight: 440 }}>
-        <ScrollView style={{ maxHeight: 440 }}>
+      <View ref={viewport} {...gestures?.panHandlers} style={{ borderRadius: 16, overflow: 'hidden', backgroundColor: colors.paper, borderWidth: 1, borderColor: colors.surface }}>
+      <ScrollView horizontal scrollEnabled={!pinching} nestedScrollEnabled accessibilityLabel="Financial relationship graph" style={{ maxHeight: 440 }}>
+        <ScrollView scrollEnabled={!pinching} nestedScrollEnabled style={{ maxHeight: 440 }}>
           <Svg width={width * zoom} height={height * width / 360 * zoom} viewBox={`0 0 360 ${height}`}>
             {graph.edges.map((edge, index) => {
               const from = positions.get(edge.from_id);
@@ -101,10 +141,16 @@ export function TrustGraphCanvas({ graph: sourceGraph, selected, onSelect }: {
             {graph.nodes.map((node) => {
               const point = positions.get(node.id)!;
               const chosen = selected?.id === node.id;
-              const fill = node.type === 'INTEGRITY_FINDING' ? '#FEE4E2' : node.type === 'PAYMENT_IDENTITY' ? '#EEE4FF' : '#EFF8FF';
+              const palette = node.type === 'INTEGRITY_FINDING'
+                ? node.status === 'CONTRADICTION' ? { fill: '#FEE4E2', stroke: '#B42318' } : { fill: '#FFF1CC', stroke: '#946000' }
+                : node.type === 'PAYMENT_IDENTITY' ? { fill: '#EEE4FF', stroke: '#6941C6' }
+                : ['EVIDENCE_OBSERVATION', 'CUSTOMER_ASSERTION'].includes(node.type) ? { fill: '#E0F3E8', stroke: '#197A4B' }
+                : node.type === 'SOURCE_OBSERVATION' ? { fill: '#EAECF0', stroke: '#667085' }
+                : ['WORKER', 'OCCUPATION', 'INCOME_STREAM'].includes(node.type) ? { fill: colors.surface, stroke: colors.brand }
+                : { fill: '#E4EFFF', stroke: '#1769AA' };
               return <G key={node.id} onPress={() => onSelect(node)} accessibilityRole="button" accessibilityLabel={`${nodeTypeLabel(node.type)} ${node.label}`}>
                 <Rect x={point.x - 110} y={point.y - 48} width={220} height={96} rx={12}
-                  fill={fill} stroke={chosen ? '#175CD3' : '#98A2B3'} strokeWidth={chosen ? 3 : 1} />
+                  fill={palette.fill} stroke={chosen ? colors.brand : palette.stroke} strokeWidth={chosen ? 3 : 1.5} />
                 <SvgText x={point.x} y={point.y - 9} fontSize={12} textAnchor="middle" fill="#344054">{nodeTypeLabel(node.type)}</SvgText>
                 <SvgText x={point.x} y={point.y + 10} fontSize={14} fontWeight="bold" textAnchor="middle" fill="#101828">{nodeCaption(node)}</SvgText>
 
@@ -113,12 +159,8 @@ export function TrustGraphCanvas({ graph: sourceGraph, selected, onSelect }: {
           </Svg>
         </ScrollView>
       </ScrollView>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs }}>
-        <Button variant="secondary" title="Zoom in" onPress={() => setZoom((value) => Math.min(1.6, value + 0.2))} />
-        <Button variant="secondary" title="Zoom out" onPress={() => setZoom((value) => Math.max(0.6, value - 0.2))} />
-        <Button variant="secondary" title="Reset" onPress={() => setZoom(1)} />
       </View>
-      <ThemedText variant="small">● Actor   ▢ Financial record   ◇ Finding   Green: matched/supports   Red: contradiction   Amber dashed: possible match</ThemedText>
+      <ThemedText variant="small">Blue: reported activity · Purple: counted payment · Green: supporting record · Amber: review · Red: contradiction. Supporting records do not add income.</ThemedText>
       <ScrollView horizontal accessibilityLabel="Accessible graph node selector">
         <View style={{ flexDirection: 'row', gap: spacing.xs }}>
           {graph.nodes.map((node) => <Pressable key={node.id} accessibilityRole="button"
