@@ -30,4 +30,4 @@ Catalog wording was checked on 18 December 2026. Each entry links to its officia
 
 ## Limitations
 
-The reviewer flow uses a bearer link for the hackathon demonstration, with no independently verified institutional login or recipient binding. Household content is available only when Stage 2 authorization currently exists, and the Stage 3 projection currently reports household assessment availability rather than detailed member data. Loan and savings outputs are illustrations; no live offer, approval, market return, application submission or external status is represented. Preparation progress is explicitly worker-entered.
+The reviewer flow uses a bearer link for the demonstration, with no independently verified institutional login or recipient binding. Household content is available only when Stage 2 authorization currently exists, and the Stage 3 projection currently reports household assessment availability rather than detailed member data. Loan and savings outputs are illustrations; no live offer, approval, market return, application submission or external status is represented. Preparation progress is explicitly worker-entered.

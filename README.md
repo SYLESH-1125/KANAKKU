@@ -3,46 +3,58 @@
 </p>
 
 <p align="center">
-  <b>KANAKKU turns cash, UPI, voice notes and WhatsApp messages into an income record that informal workers can explain, support with evidence, and share on their own terms.</b>
+  <a href="#watch-the-film">Film</a> ·
+  <a href="#say-it-once">Product</a> ·
+  <a href="#run-it">Run it</a> ·
+  <a href="#under-the-cloth">Architecture</a> ·
+  <a href="#loose-ends">Status</a> ·
+  <a href="#the-hands-behind-it">Team</a>
 </p>
 
-<p align="center">
-  <a href="#-watch-the-film">Film</a> ·
-  <a href="#-a-400-question">The idea</a> ·
-  <a href="#-one-earning-four-stages">Product</a> ·
-  <a href="#-run-it">Run it</a> ·
-  <a href="#-under-the-hood">Architecture</a> ·
-  <a href="#-what-is-real-today">Status</a> ·
-  <a href="#-team-star_dynamite">Team</a>
-</p>
+Meena has run a tailoring shop for ten years. When a bank asks for proof of income, she has nothing to show.
 
----
+**She isn't short of income. She is short of a record.** KANAKKU helps informal workers build one from cash, UPI, voice notes and WhatsApp messages.
 
-Meena has run a tailoring shop for ten years. Some customers pay cash, some pay by UPI, some pay next week. When a bank asks for proof of income, she has nothing to show.
-
-She isn't short of income. She is short of a **record**.
-
-## 🎬 Watch the film
+## Watch the film
 
 <p align="center">
   <a href="docs/media/kanakku-film.mp4">
     <img src="docs/media/film-preview.webp" width="100%" alt="Preview from the KANAKKU film: four ₹400 records are added up to ₹1,600, struck out, then merged into one ₹400 payment.">
   </a>
   <br>
-  <a href="docs/media/kanakku-film.mp4"><b>▶ Play the full film with sound (2:56)</b></a> · <a href="docs/media/kanakku-film.srt">English subtitles</a>
+  <a href="docs/media/kanakku-film.mp4"><b>▶ Play the full film with sound (2:56)</b></a>
 </p>
 
-## 🧵 A ₹400 question
+## Say it once
 
-A worker records a ₹400 payment. The receipt says ₹400. The bank statement says ₹400. The customer confirms ₹400.
+<img src="docs/media/sentence.svg" width="100%" alt="A spoken sentence becomes a record: work ₹1,000, cash ₹400, UPI ₹200, still due ₹400.">
 
-**How much did she earn?**
+She checks it, then saves it. The app speaks **English, தமிழ் and हिन्दी**.
+
+<table>
+  <tr>
+    <td width="25%"><img src="docs/media/screen-capture.webp" alt="A spoken sentence turned into a draft for the worker to check"></td>
+    <td width="25%"><img src="docs/media/screen-trust.webp" alt="TrustGraph showing a ₹400 payment and the records that support it"></td>
+    <td width="25%"><img src="docs/media/screen-intelligence.webp" alt="History filtered to money due: 38 records, ₹8,721 still due"></td>
+    <td width="25%"><img src="docs/media/screen-access.webp" alt="The read-only financial passport that a reviewer sees"></td>
+  </tr>
+  <tr align="center">
+    <td><b>Capture</b><br>Speak, type or scan</td>
+    <td><b>Trust</b><br>See what backs it up</td>
+    <td><b>Intelligence</b><br>Ask who owes you</td>
+    <td><b>Access</b><br>Share it, then revoke it</td>
+  </tr>
+</table>
+
+## A ₹400 question
+
+The worker says ₹400. So do the receipt, the bank and the customer. **How much did she earn?**
 
 <details>
 <summary><b>₹1,600</b></summary>
 <br>
 
-That is what you get when every source is treated as income. It is the mistake KANAKKU is built to avoid.
+Every source counted as income. This is the mistake KANAKKU is built to avoid.
 
 </details>
 
@@ -50,52 +62,23 @@ That is what you get when every source is treated as income. It is the mistake K
 <summary><b>₹400</b></summary>
 <br>
 
-Yes. Four observations, one payment, counted once. KANAKKU links them by reference, amount, direction and account context, and keeps every original source.
-
-It is careful the other way too: two payments with the same amount on the same date are **never** merged on that basis alone. A tutor really can be paid ₹500 twice.
+Yes. Four records, one payment, counted once. But two payments are never merged just because the amount and date match: a tutor really can be paid ₹500 twice.
 
 </details>
 
-### How to read the threads
+## Read the stitches
 
-In the app, evidence is drawn as stitching. Each kind has its own **stitch shape** as well as its own colour, so it can be read without seeing colour.
+The app draws evidence as sewing. Each kind has its own stitch, so you can read it without seeing colour.
 
-| Thread | What it means | What it does not mean |
-|:---:|---|---|
-| <img src="docs/media/thread-declared.svg" alt="Loose hand stitch" width="120"> | **Worker declared.** She said so. | That anyone else has backed it up |
-| <img src="docs/media/thread-customer.svg" alt="Cross stitch" width="120"> | **Customer corroborated.** The customer agreed. | Proof that the money moved |
-| <img src="docs/media/thread-digital.svg" alt="Continuous machine stitch" width="120"> | **Digitally recorded.** A receipt, SMS or bank row exists. | "Verified by the bank" |
-| <img src="docs/media/thread-disputed.svg" alt="Torn thread" width="120"> | **Disputed.** Two sources disagree. | That anyone is accused of fraud |
-| <img src="docs/media/thread-missing.svg" alt="Needle holes with no thread" width="120"> | **Not enough evidence yet.** | That the income is false |
+<img src="docs/media/threads.svg" width="100%" alt="Five stitches. Loose hand stitch: declared by the worker. Cross stitch: the customer agreed. Solid seam: a receipt or bank row exists. Torn thread: two sources differ. Empty needle holes: not enough evidence yet.">
 
-## 📱 One earning, four stages
+## Leave the gaps in
 
-<table>
-  <tr>
-    <th width="25%">1 · Capture</th>
-    <th width="25%">2 · Trust</th>
-    <th width="25%">3 · Intelligence</th>
-    <th width="25%">4 · Access</th>
-  </tr>
-  <tr>
-    <td><img src="docs/media/screen-capture.webp" alt="A spoken sentence turned into a draft: work value ₹1,000, cash ₹400, UPI ₹200, still due ₹400"></td>
-    <td><img src="docs/media/screen-trust.webp" alt="TrustGraph showing a ₹400 payment and the records that support it"></td>
-    <td><img src="docs/media/screen-intelligence.webp" alt="History filtered to money due: 38 records, ₹8,721 still due"></td>
-    <td><img src="docs/media/screen-access.webp" alt="The read-only financial passport that a reviewer sees"></td>
-  </tr>
-  <tr>
-    <td valign="top"><b>Say it once.</b><br>“Divya, blouse stitching, total 1000. She paid 400 cash and 200 UPI. Balance 400 next week.” One sentence becomes a draft she checks and saves.</td>
-    <td valign="top"><b>See why it holds up.</b><br>TrustGraph connects each payment to its sources. If a receipt says ₹2,100 and the claim says ₹2,150, both are kept and the gap goes to her Inbox.</td>
-    <td valign="top"><b>Ask it anything recorded.</b><br>“Who owes me money?” opens the records behind the answer. A month with no records stays <i>unknown</i>. It is never ₹0.</td>
-    <td valign="top"><b>Share, then take it back.</b><br>She picks the period, sections and expiry, then shares a read-only passport by QR. She can revoke it at any time.</td>
-  </tr>
-</table>
+<img src="docs/media/nila.svg" width="100%" alt="Bar chart of money Nila received over 24 months. April, October and November are highest in both years. July 2025 and February 2026 have no records and are drawn as empty stitched outlines with a question mark, not as zero.">
 
-The app is available in **English, தமிழ் and हिन्दी**. Voice capture has English, Tamil and mixed Tamil–English modes.
+## Run it
 
-## 🚀 Run it
-
-You need **Windows**, [Git](https://git-scm.com), [Node.js 22](https://nodejs.org), [Python 3.13](https://www.python.org/downloads/) and a Wi-Fi connection. You don't need an API key, a cloud account or an existing database.
+You need Windows, [Git](https://git-scm.com), [Node.js 22](https://nodejs.org), [Python 3.13](https://www.python.org/downloads/) and Wi-Fi. No API keys.
 
 ```powershell
 git clone https://github.com/SYLESH-1125/KANAKKU.git
@@ -111,149 +94,52 @@ Pop-Location
 ./start-integration-demo.ps1
 ```
 
-The script creates its own PostgreSQL database, loads the demo workers, checks their totals, and starts the API on port `8015` and Expo on port `8095`. Scan the QR code with **Expo Go** on a phone on the same Wi-Fi, or press `w` for the browser. Then choose **Explore demo** and sign in with the code shown on screen.
+Scan the QR code with **Expo Go**, or press `w` for the browser. Choose **Explore demo**, pick a worker, and sign in with the code on screen. All of them are fictional.
 
-### Meet the workers
-
-Every person and every rupee below is synthetic. The startup script stops if the received or pending totals don't match.
-
-| Worker | Earns from | Work value | Received | Still due | Open this first |
-|---|---|---:|---:|---:|---|
-| **Meena** | Tailoring and tuition | ₹5,250 | ₹4,650 | ₹600 | TrustGraph, then the ₹2,150 / ₹2,100 mismatch in Inbox |
-| **Arun** | Deliveries | ₹5,000 | ₹4,700 | ₹0 | How a ₹300 platform deduction is kept apart from income |
-| **Ramesh** | Dairy | ₹2,500 | ₹1,700 | ₹800 | 50 litres × ₹40, checked against the amount agreed |
-| **Nila** | 66 jobs over 22 recorded months | ₹1,10,480 | ₹99,999 | ₹8,721 | Insights, then “Who owes me money?” |
-
-There is also an **Analysis Demo** account for exploring the twelve checks.
+| | Earns from | Received | Still due | Go and see |
+|---|---|---:|---:|---|
+| **Meena** | Tailoring, tuition | ₹4,650 | ₹600 | A receipt that disagrees with her |
+| **Arun** | Deliveries | ₹4,700 | ₹0 | A platform fee kept apart from income |
+| **Ramesh** | Dairy | ₹1,700 | ₹800 | 50 litres × ₹40, checked |
+| **Nila** | Three kinds of work | ₹99,999 | ₹8,721 | “Who owes me money?” |
 
 <details>
-<summary><b>Turn on voice, local AI or WhatsApp</b></summary>
+<summary><b>Add voice, local AI or WhatsApp</b></summary>
 <br>
 
-Manual entry, evidence, Insights and Passport all work without these.
-
-**Voice.** Download Whisper Small once, from the repository root:
+**Voice:** download Whisper Small once, from the repository root.
 
 ```powershell
 & ./backend/.venv/Scripts/python.exe -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small', cache_dir='.tools/huggingface/hub')"
 ```
 
-**Local language model.** Install [Ollama](https://ollama.com) and pull `gemma4:e4b`, with `qwen3.5:4b` as the fallback. If neither is running, rules and manual entry still work.
+**Local AI:** install [Ollama](https://ollama.com) and pull `gemma4:e4b`. The fallback is `qwen3.5:4b`.
 
-**WhatsApp.** This needs your own Meta app and a signed webhook. Follow [WHATSAPP_SETUP.md](docs/WHATSAPP_SETUP.md).
+**WhatsApp:** bring your own Meta app and follow [the setup guide](docs/WHATSAPP_SETUP.md).
 
-Setting names are in [`backend/.env.example`](backend/.env.example). Never commit a filled-in `.env`.
+Settings are listed in [`backend/.env.example`](backend/.env.example). Never commit a filled-in `.env`.
 
 </details>
 
 <details>
-<summary><b>Something didn't start?</b></summary>
+<summary><b>It didn't start</b></summary>
 <br>
 
-| What you see | What to do |
+| You see | Do this |
 |---|---|
-| `Port 8015 is occupied` (or `8095`) | Something is already using that port. Stop it in its own terminal, then run the script again. |
-| `Connect this computer to Wi-Fi` | The script needs an adapter named `Wi-Fi` to give the phone an address. |
-| `Create backend/.venv…` | Run the two Python commands above from the repository root. |
-| The phone can't connect | Put both devices on the same Wi-Fi and allow Python and Node through the Windows firewall. |
+| `Port 8015 is occupied` (or `8095`) | Stop whatever is using the port, then run the script again |
+| `Connect this computer to Wi-Fi` | Connect. The script looks for an adapter named `Wi-Fi` |
+| The phone can't connect | Use the same Wi-Fi, and allow Python and Node through the firewall |
 
 To run the server and app separately, see [RUN.md](RUN.md).
 
 </details>
 
-## 🧠 Under the hood
-
-```mermaid
-flowchart LR
-  subgraph IN["Capture"]
-    V["Voice"]
-    W["WhatsApp"]
-    R["Receipts"]
-    M["Manual entry · CSV"]
-  end
-  subgraph READ["Read, on our own server"]
-    A["Faster Whisper<br/>RapidOCR"]
-    L["Rules first,<br/>then Gemma / Qwen"]
-  end
-  H{{"Worker checks<br/>and confirms"}}
-  subgraph CORE["Deterministic core · FastAPI"]
-    S1["Claims"]
-    O[("PostgreSQL<br/>+ outbox")]
-    S2["Reconciliation<br/>TrustGraph · 12 checks"]
-    S3["Income intelligence"]
-  end
-  P["Consent-controlled<br/>passport"]
-  V --> A
-  R --> A
-  A --> L
-  W --> L
-  L --> H
-  M --> H
-  H --> S1 --> O --> S2 --> S3 --> P
-  S2 -. "mismatch → Inbox" .-> H
-```
-
-**AI reads. Rules decide. The worker confirms.** A language model can suggest what a sentence means, but it can't save a payment, and values found by the rules take priority over the model's.
-
-### The rules we hold ourselves to
-
-| Rule | Where it lives |
-|---|---|
-| Money is whole paise, never a floating-point number | [`migrations/`](backend/migrations) |
-| Nothing a model reads is saved until the worker confirms it | [`stage1_rules.py`](backend/app/services/stage1_rules.py), [`whatsapp_drafts.py`](backend/app/services/whatsapp_drafts.py) |
-| More evidence can support a payment, but can't increase it | [`stage2.py`](backend/app/services/stage2.py) |
-| When sources conflict, both are kept and neither is overwritten | [`stage2.py`](backend/app/services/stage2.py) |
-| A missing month is unknown, not zero | [`stage3.py`](backend/app/services/stage3.py) |
-| Only a SHA-256 digest of each share token is stored | [`stage4_consent.py`](backend/app/services/stage4_consent.py) |
-
 <details>
-<summary><b>The twelve checks behind an entry</b></summary>
+<summary><b>Run the tests</b></summary>
 <br>
 
-Each check returns a status and a reason. The result describes **how well an entry is documented**. It isn't a credit score or a fraud score. Defined in [`transaction_assessment.py`](backend/app/services/transaction_assessment.py).
-
-| Plausibility · 30 points | Authenticity · 40 points | Evidence · 30 points |
-|---|---|---|
-| Work and payment arithmetic | Transaction reference | Receipt and OCR consistency |
-| Quantity × rate for the occupation | Duplicate evidence and payments | Bank or platform support |
-| Payment allocation and settlement | Amount and direction across sources | Customer acknowledgment |
-| Date and sequence | Source independence and issuer | Discrepancies resolved |
-
-</details>
-
-<details>
-<summary><b>Tech stack and project layout</b></summary>
-<br>
-
-| Layer | Built with |
-|---|---|
-| App | React Native 0.88, Expo SDK 58, TypeScript, Zustand, Zod, on-device SQLite |
-| API | FastAPI, Pydantic, psycopg 3 |
-| Data | PostgreSQL, transactional outbox, plain SQL migrations |
-| Reading | Faster Whisper, RapidOCR on ONNX Runtime, RapidFuzz, Ollama (Gemma 4 / Qwen 3.5) |
-| Reports | ReportLab PDF |
-
-```text
-KANAKKU/
-├── backend/
-│   ├── app/api/          HTTP routes, one module per stage
-│   ├── app/services/     rules, reconciliation, intelligence, consent
-│   ├── app/sharing/      customer and reviewer pages
-│   ├── migrations/       database schema, in order
-│   ├── scripts/          demo data and verification
-│   └── tests/            unit and API tests
-├── mobile/
-│   └── src/              app routes, screens, on-device data, en / ta / hi text
-├── demo_assets/          synthetic receipts, bank CSV and sample report
-├── docs/                 specification, design and handoff notes
-└── start-integration-demo.ps1
-```
-
-</details>
-
-### Tests
-
-The [unified release](docs/UNIFIED_RELEASE.md) passed **332 backend tests** and **290 mobile tests**. To run them yourself:
+The [unified release](docs/UNIFIED_RELEASE.md) passed 332 backend and 290 mobile tests.
 
 ```powershell
 # from backend/
@@ -265,54 +151,81 @@ npm run typecheck
 npm run lint
 ```
 
-On our 100-sentence synthetic test set, the rules-only reader matched the exact received total in 89 cases. In the 52 cases where no money was received, it never invented a receipt. [Method and limits](docs/VOICE_EVALUATION.md).
+</details>
 
-## 🔎 What is real today
+## Under the cloth
 
-KANAKKU is a hackathon build. A product about honest records should be honest about itself.
+**AI reads. Rules decide. The worker confirms.**
 
-| | State |
+```mermaid
+flowchart LR
+  I["Voice · WhatsApp<br/>Receipts · CSV"] --> R["Read<br/>Whisper · OCR<br/>rules, then local AI"]
+  R --> H{{"Worker<br/>confirms"}}
+  H --> D[("PostgreSQL")]
+  D --> T["TrustGraph<br/>12 checks"]
+  T --> N["Insights"]
+  N --> P["Passport"]
+  T -. "mismatch" .-> H
+```
+
+Every entry goes through the same twelve checks, and each one explains itself. Together they show how well an entry is documented. They aren't a credit score.
+
+<img src="docs/media/quilt.svg" width="100%" alt="A quilt of twelve checks. Plausible: sums add up, quantity times rate, payments fit, dates in order. Authentic: reference, duplicates, sources agree, issuer. Supported: receipt, bank or platform, customer, gaps resolved.">
+
+<details>
+<summary><b>Find it in the code</b></summary>
+<br>
+
+| | |
 |---|---|
-| Capture, reconciliation, TrustGraph, Insights, Passport, revocation | ✅ Works end to end on synthetic data |
-| Receipt reading and speech | ✅ Runs on our own server. Accuracy on varied real receipts and real Tamil speech isn't measured yet |
-| WhatsApp | 🟡 Tested with a Meta test number. Needs your own Meta setup |
-| Bank records | 🟡 Imported by the worker as CSV. No live bank or Account Aggregator connection |
-| Reviewer access | 🟡 Anyone with the link can open it until it expires or is revoked. The reviewer's identity isn't verified |
-| Login codes by SMS, cloud deployment | ⬜ Not connected. There is an [AWS plan](docs/DEPLOY-AWS.md) |
-| Phone-call (IVR) capture | ⬜ Not built |
+| Reading a sentence | [`stage1_rules.py`](backend/app/services/stage1_rules.py) |
+| Turning four records into one payment | [`stage2.py`](backend/app/services/stage2.py) |
+| The twelve checks | [`transaction_assessment.py`](backend/app/services/transaction_assessment.py) |
+| Income patterns and gaps | [`stage3.py`](backend/app/services/stage3.py) |
+| Sharing, expiry and revoking | [`stage4_consent.py`](backend/app/services/stage4_consent.py) |
+| The stitches | [`stitch.tsx`](mobile/src/components/stitch.tsx) |
+
+**App:** React Native, Expo, TypeScript, SQLite<br>
+**Server:** Python, FastAPI, PostgreSQL<br>
+**Reading:** Faster Whisper, RapidOCR, Ollama
+
+</details>
+
+<details>
+<summary><b>Read the design docs</b></summary>
+<br>
+
+[Specification](docs/SPEC.md) · [High-level design](docs/SYSTEM_DESIGN_HLD.md) · [Low-level design](docs/SYSTEM_DESIGN_LLD.md) · [TrustGraph](docs/STAGE_2_TRUSTGRAPH.md) · [AI pipeline](docs/AI_PIPELINE.md) · [Voice results](docs/VOICE_EVALUATION.md) · [API](docs/API_CONTRACTS.md) · [Data model](docs/DATA_MODEL.md) · [Demo guide](docs/DEMO_GUIDE.md) · [Costs](docs/COST_ANALYSIS.md)
+
+</details>
+
+## Loose ends
+
+A product about honest records should be honest about itself.
+
+| Sewn | Tacked | Not started |
+|---|---|---|
+| Capture and drafts | WhatsApp, on a test number only | Live bank connection |
+| TrustGraph and checks | Bank records, by CSV upload only | SMS login codes |
+| Insights and reports | Speech and OCR, not yet measured on varied real input | Cloud hosting |
+| Passport and revoking | Reviewer links, with no identity check | Phone-call capture |
 
 > [!IMPORTANT]
-> KANAKKU documents income. It doesn't certify it, approve loans or decide eligibility for a scheme. Revoking a passport stops further access, but can't recall a PDF someone has already downloaded.
+> KANAKKU documents income. It doesn't certify it or approve loans. Revoking a passport stops new views, but can't recall a PDF someone already downloaded.
 
-## 📚 Go deeper
-
-| If you want to know… | Read |
-|---|---|
-| What we set out to build | [Specification](docs/SPEC.md) |
-| How the system fits together | [High-level design](docs/SYSTEM_DESIGN_HLD.md) · [Low-level design](docs/SYSTEM_DESIGN_LLD.md) |
-| How evidence becomes one payment | [TrustGraph](docs/STAGE_2_TRUSTGRAPH.md) |
-| How a sentence becomes a record | [AI pipeline](docs/AI_PIPELINE.md) · [Voice](docs/VOICE_ARCHITECTURE.md) |
-| How to present it in five minutes | [Demo guide](docs/DEMO_GUIDE.md) |
-| What it could cost to run | [Cost analysis](docs/COST_ANALYSIS.md) |
-| Endpoints and tables | [API contracts](docs/API_CONTRACTS.md) · [Data model](docs/DATA_MODEL.md) |
-
-## 👥 Team STAR_DYNAMITE
-
-Built for the **KHACK** hackathon.
+## The hands behind it
 
 <table>
   <tr>
-    <td align="center" width="25%"><a href="https://github.com/SYLESH-1125"><img src="https://github.com/SYLESH-1125.png?size=160" width="80" alt=""><br><b>Sylesh Pavendan</b></a><br>Team Lead</td>
-    <td align="center" width="25%"><a href="https://github.com/hema027"><img src="https://github.com/hema027.png?size=160" width="80" alt=""><br><b>Hemalatha S</b></a><br>Member</td>
-    <td align="center" width="25%"><a href="https://github.com/Sellamuthu2007"><img src="https://github.com/Sellamuthu2007.png?size=160" width="80" alt=""><br><b>Sellamuthu</b></a><br>Member</td>
-    <td align="center" width="25%"><a href="https://github.com/SanjayS-007"><img src="https://github.com/SanjayS-007.png?size=160" width="80" alt=""><br><b>Sanjay S</b></a><br>Member</td>
+    <td align="center" width="25%"><a href="https://github.com/SYLESH-1125"><img src="https://github.com/SYLESH-1125.png?size=160" width="88" alt=""><br><b>Sylesh Pavendan</b></a><br>Lead</td>
+    <td align="center" width="25%"><a href="https://github.com/hema027"><img src="https://github.com/hema027.png?size=160" width="88" alt=""><br><b>Hemalatha S</b></a></td>
+    <td align="center" width="25%"><a href="https://github.com/Sellamuthu2007"><img src="https://github.com/Sellamuthu2007.png?size=160" width="88" alt=""><br><b>Sellamuthu</b></a></td>
+    <td align="center" width="25%"><a href="https://github.com/SanjayS-007"><img src="https://github.com/SanjayS-007.png?size=160" width="88" alt=""><br><b>Sanjay S</b></a></td>
   </tr>
 </table>
 
-Found a bug or have an idea? [Open an issue](https://github.com/SYLESH-1125/KANAKKU/issues). For a code change, run the tests above before you open a pull request.
-
-## License
-
-[MIT](LICENSE) © 2026 Sylesh Pavendan
-
-<p align="center"><br><b>A missing salary slip should never mean a missing financial identity.</b></p>
+<p align="center">
+  <a href="https://github.com/SYLESH-1125/KANAKKU/issues">Report a bug or share an idea</a> · <a href="LICENSE">MIT License</a>
+  <br><br>
+  <b>A missing salary slip should never mean a missing financial identity.</b>
+</p>

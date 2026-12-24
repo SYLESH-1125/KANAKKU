@@ -9,7 +9,7 @@ Set-Location 'C:\Users\SANJAY S\Downloads\kanakku-integration'
 
 The script uses the Wi-Fi IPv4 address, backend port 8015, Expo port 8095, and the isolated `backend/var/integration-demo-postgres` database. It applies only pending migrations and idempotently seeds missing demo records. It does not erase rehearsal activity. The reviewer QR origin is the same LAN backend on port 8015. The current rehearsal Wi-Fi address is `10.6.131.62`; use the address printed by the script after any network change. Open `exp://<printed-Wi-Fi-IP>:8095` in Expo Go or `http://<printed-Wi-Fi-IP>:8095` in a browser. The API is `http://<printed-Wi-Fi-IP>:8015`.
 
-## Judge journey
+## Demo journey
 
 On the welcome screen choose **Explore demo**, then Meena, Arun, Ramesh, Nila or Analysis Demo. The synthetic phone identities are `+919000000001` through `+919000000005` respectively. Use the app's demo sign-in flow; no production credentials are needed.
 

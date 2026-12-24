@@ -4,7 +4,7 @@ Planning estimate in USD, based on public provider pricing checked 2026-12-17. T
 
 ## Workload assumptions
 
-| Input | Hackathon | Early pilot | Growth |
+| Input | Prototype | Early pilot | Growth |
 |---|---:|---:|---:|
 | Workers | 10 | 100 | 1,000 |
 | Captures per worker per day | 3 | 3 | 3 |
@@ -25,7 +25,7 @@ The current Groq model page lists `openai/gpt-oss-20b` at **$0.17/1M input token
 
 | Scenario | Effective calls/month (including 5% retries) | Input tokens | Output tokens | Estimated Groq spend |
 |---|---:|---:|---:|---:|
-| Hackathon | 189 | 283,500 | 75,600 | **$0.08** |
+| Prototype | 189 | 283,500 | 75,600 | **$0.08** |
 | Early pilot | 1,890 | 2,835,000 | 756,000 | **$0.75** |
 | Growth | 18,900 | 28,350,000 | 7,560,000 | **$7.54** |
 
@@ -33,14 +33,14 @@ Formula: `input_tokens × $0.17 / 1,000,000 + output_tokens × $0.36 / 1,000,000
 
 ## Other components
 
-| Component | Hackathon | Pilot | Growth | Notes |
+| Component | Prototype | Pilot | Growth | Notes |
 |---|---:|---:|---:|---|
 | Speech recognition | $0 API in approved design | $0 API | $0 API | Faster Whisper runs locally; computer energy, setup and model download are real costs. No hosted speech fallback is currently implemented. |
 | OCR | $0 API in current implementation | $0 API | $0 API | RapidOCR/ONNX local compute; accuracy and capacity must be measured. |
 | Local Qwen | $0 token fee | $0 token fee | $0 token fee if self-hosted | Hardware, electricity, uptime and model management are operational costs. Shared CPU/GPU may become a bottleneck. |
 | Local evidence storage | Included in laptop disk | Requires durable disk/backups | Requires object storage/retention policy | Approximate new document data is 0.09 / 0.9 / 9 GB per month; 12-month steady-state is 1.08 / 10.8 / 108 GB before replication/metadata. |
 | PostgreSQL | Local dev DB | Not priced | Not priced | Managed-vs-self-hosted, region, availability and backup policy have not been selected. |
-| API hosting/background consumer | Local dev server | Not priced | Not priced | Requires the finale/pilot deployment size, TLS/domain and outbox worker decision. |
+| API hosting/background consumer | Local dev server | Not priced | Not priced | Requires the pilot deployment size, TLS/domain and outbox worker decision. |
 | Customer links | No separate provider fee | Hosting/egress only | Hosting/egress only | Current link is served by the FastAPI host. It requires a reachable base URL. |
 
 AWS S3 pricing is usage-based and depends on storage class, requests and region; AWS itself recommends its calculator for a real estimate. See [AWS S3 pricing](https://aws.amazon.com/s3/pricing/). The rows above do not assign S3 to the current application because its storage adapter is local filesystem today.

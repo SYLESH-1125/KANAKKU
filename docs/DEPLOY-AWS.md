@@ -41,7 +41,7 @@ a lock, so a second task later is safe.
 2. **Secrets.** In Secrets Manager store: `KANAKKU_DATABASE_URL`, `KANAKKU_SECRET` (long random
    text), the four `KANAKKU_WHATSAPP_*` secrets, and `ANTHROPIC_API_KEY` if used.
    `KANAKKU_WHATSAPP_NUMBER` is not secret and can be a plain variable.
-3. **Image.** Create an ECR repository, then from `D:\Khack`:
+3. **Image.** Create an ECR repository, then from the repository root:
    ```
    docker build -t kanakku-server backend
    docker tag kanakku-server <account>.dkr.ecr.ap-south-1.amazonaws.com/kanakku-server:1

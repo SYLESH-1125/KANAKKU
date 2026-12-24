@@ -52,7 +52,7 @@ Large buttons, little text, usable with one hand. Tamil, Hindi and English.
 | Analysis | Pandas, NumPy, Statsmodels, PyOD only if simple rules are not enough |
 
 ```
-D:\Khack
+KANAKKU
 ├── .claude\skills    skills (unchanged)
 ├── references        cloned repos (unchanged, read-only)
 ├── docs              spec, architecture, plan, diagram

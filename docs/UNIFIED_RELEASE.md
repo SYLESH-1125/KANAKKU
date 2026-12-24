@@ -32,8 +32,8 @@ Model caches, virtual environments, node_modules, credentials, .env files and
 runtime databases are excluded. The local `.env.example` demo-mode override was
 not included; development demo mode remains an explicit runtime choice.
 
-Remote destination: `git@github.com:SYLESH-1125/KHACK_STAR_DYNAMITE.git`, branch `main`.
-Remote checkpoint `70c35d4` was merged without conflicts, preserving the hackathon
+Remote destination: `git@github.com:SYLESH-1125/KANAKKU.git`, branch `main`.
+Remote checkpoint `70c35d4` was merged without conflicts, preserving the
 README and team information. SSH public-key acceptance succeeded, but signing
 requires the owner's interactive authentication. No force push is permitted.
 
