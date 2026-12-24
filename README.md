@@ -3,17 +3,41 @@
 </p>
 
 <p align="center">
+  <a href="#problem-statement">Problem</a> ·
+  <a href="#solution">Solution</a> ·
+  <a href="#abstract">Abstract</a> ·
+  <a href="#usp">USP</a> ·
+  <a href="#architecture">Architecture</a> ·
   <a href="#watch-the-film">Film</a> ·
-  <a href="#say-it-once">Product</a> ·
   <a href="#run-it">Run it</a> ·
-  <a href="#under-the-cloth">Architecture</a> ·
-  <a href="#loose-ends">Status</a> ·
   <a href="#the-hands-behind-it">Team</a>
 </p>
 
-Meena has run a tailoring shop for ten years. When a bank asks for proof of income, she has nothing to show.
+## Problem statement
 
-**She isn't short of income. She is short of a record.** KANAKKU helps informal workers build one from cash, UPI, voice notes and WhatsApp messages.
+<img src="docs/media/problem.svg" width="100%" alt="The problem. A worker’s income is scattered over cash with no receipt, UPI mixed with family money, WhatsApp promises to pay next week, a private notebook and app payouts after deductions. The proof of income box on a loan form stays empty.">
+
+Tailors, tutors, dairy farmers and delivery riders earn real money with no payslip. Their income is scattered and unverifiable, so formal finance can't see it.
+
+## Solution
+
+<img src="docs/media/solution.svg" width="100%" alt="The solution. The same five scraps are sewn along one thread into a financial passport where the worker chooses the period, the sections and the expiry date. Four stages: capture, trust, intelligence, access.">
+
+KANAKKU turns those scraps into one income record, backed by evidence, that a worker can explain and share.
+
+## Abstract
+
+> KANAKKU is an income intelligence app for informal workers. They record earnings by voice, WhatsApp, receipt, CSV or hand, in an app available in English, Tamil and Hindi. Speech recognition, OCR and local AI draft each entry, and the worker confirms it. Fixed rules then link every payment to its evidence, count it once and flag conflicts. The result is a clear income history and a financial passport, shared only with the worker's consent and revocable at any time.
+
+## USP
+
+<img src="docs/media/usp.svg" width="100%" alt="What makes it different, on four swing tags. Counts once: four proofs of a payment are one payment. Shows its proof: open a number to see the records. Admits gaps: a blank month is unknown, never zero. Answers to her: she consents, sets expiry and revokes.">
+
+## Architecture
+
+<img src="docs/media/architecture.svg" width="100%" alt="Architecture. Capture: voice, WhatsApp, receipts, CSV or typed. Read: Faster Whisper, RapidOCR, rules first, then local AI. Confirm: nothing counts until the worker says so. Work it out: reconciliation, TrustGraph, 12 checks, insights. Share: passport, QR with expiry, PDF report, revoke. When sources disagree, the entry goes back to the worker. Built on React Native with SQLite, FastAPI, and PostgreSQL with an outbox.">
+
+**AI reads. Rules decide. The worker confirms.**
 
 ## Watch the film
 
@@ -29,7 +53,7 @@ Meena has run a tailoring shop for ten years. When a bank asks for proof of inco
 
 <img src="docs/media/sentence.svg" width="100%" alt="A spoken sentence becomes a record: work ₹1,000, cash ₹400, UPI ₹200, still due ₹400.">
 
-She checks it, then saves it. The app speaks **English, தமிழ் and हिन्दी**.
+She checks it, then saves it. The app comes in **English, தமிழ் and हिन्दी**.
 
 <table>
   <tr>
@@ -75,6 +99,39 @@ The app draws evidence as sewing. Each kind has its own stitch, so you can read 
 ## Leave the gaps in
 
 <img src="docs/media/nila.svg" width="100%" alt="Bar chart of money Nila received over 24 months. April, October and November are highest in both years. July 2025 and February 2026 have no records and are drawn as empty stitched outlines with a question mark, not as zero.">
+
+## Twelve checks
+
+Every entry goes through the same twelve checks, and each one explains itself. Together they show how well an entry is documented. They aren't a credit score.
+
+<img src="docs/media/quilt.svg" width="100%" alt="A quilt of twelve checks. Plausible: sums add up, quantity times rate, payments fit, dates in order. Authentic: reference, duplicates, sources agree, issuer. Supported: receipt, bank or platform, customer, gaps resolved.">
+
+<details>
+<summary><b>Find it in the code</b></summary>
+<br>
+
+| | |
+|---|---|
+| Reading a sentence | [`stage1_rules.py`](backend/app/services/stage1_rules.py) |
+| Turning four records into one payment | [`stage2.py`](backend/app/services/stage2.py) |
+| The twelve checks | [`transaction_assessment.py`](backend/app/services/transaction_assessment.py) |
+| Income patterns and gaps | [`stage3.py`](backend/app/services/stage3.py) |
+| Sharing, expiry and revoking | [`stage4_consent.py`](backend/app/services/stage4_consent.py) |
+| The stitches | [`stitch.tsx`](mobile/src/components/stitch.tsx) |
+
+**App:** React Native, Expo, TypeScript, SQLite<br>
+**Server:** Python, FastAPI, PostgreSQL<br>
+**Reading:** Faster Whisper, RapidOCR, Ollama
+
+</details>
+
+<details>
+<summary><b>Read the design docs</b></summary>
+<br>
+
+[Specification](docs/SPEC.md) · [High-level design](docs/SYSTEM_DESIGN_HLD.md) · [Low-level design](docs/SYSTEM_DESIGN_LLD.md) · [TrustGraph](docs/STAGE_2_TRUSTGRAPH.md) · [AI pipeline](docs/AI_PIPELINE.md) · [Voice results](docs/VOICE_EVALUATION.md) · [API](docs/API_CONTRACTS.md) · [Data model](docs/DATA_MODEL.md) · [Demo guide](docs/DEMO_GUIDE.md) · [Costs](docs/COST_ANALYSIS.md)
+
+</details>
 
 ## Run it
 
@@ -150,52 +207,6 @@ npm test
 npm run typecheck
 npm run lint
 ```
-
-</details>
-
-## Under the cloth
-
-**AI reads. Rules decide. The worker confirms.**
-
-```mermaid
-flowchart LR
-  I["Voice · WhatsApp<br/>Receipts · CSV"] --> R["Read<br/>Whisper · OCR<br/>rules, then local AI"]
-  R --> H{{"Worker<br/>confirms"}}
-  H --> D[("PostgreSQL")]
-  D --> T["TrustGraph<br/>12 checks"]
-  T --> N["Insights"]
-  N --> P["Passport"]
-  T -. "mismatch" .-> H
-```
-
-Every entry goes through the same twelve checks, and each one explains itself. Together they show how well an entry is documented. They aren't a credit score.
-
-<img src="docs/media/quilt.svg" width="100%" alt="A quilt of twelve checks. Plausible: sums add up, quantity times rate, payments fit, dates in order. Authentic: reference, duplicates, sources agree, issuer. Supported: receipt, bank or platform, customer, gaps resolved.">
-
-<details>
-<summary><b>Find it in the code</b></summary>
-<br>
-
-| | |
-|---|---|
-| Reading a sentence | [`stage1_rules.py`](backend/app/services/stage1_rules.py) |
-| Turning four records into one payment | [`stage2.py`](backend/app/services/stage2.py) |
-| The twelve checks | [`transaction_assessment.py`](backend/app/services/transaction_assessment.py) |
-| Income patterns and gaps | [`stage3.py`](backend/app/services/stage3.py) |
-| Sharing, expiry and revoking | [`stage4_consent.py`](backend/app/services/stage4_consent.py) |
-| The stitches | [`stitch.tsx`](mobile/src/components/stitch.tsx) |
-
-**App:** React Native, Expo, TypeScript, SQLite<br>
-**Server:** Python, FastAPI, PostgreSQL<br>
-**Reading:** Faster Whisper, RapidOCR, Ollama
-
-</details>
-
-<details>
-<summary><b>Read the design docs</b></summary>
-<br>
-
-[Specification](docs/SPEC.md) · [High-level design](docs/SYSTEM_DESIGN_HLD.md) · [Low-level design](docs/SYSTEM_DESIGN_LLD.md) · [TrustGraph](docs/STAGE_2_TRUSTGRAPH.md) · [AI pipeline](docs/AI_PIPELINE.md) · [Voice results](docs/VOICE_EVALUATION.md) · [API](docs/API_CONTRACTS.md) · [Data model](docs/DATA_MODEL.md) · [Demo guide](docs/DEMO_GUIDE.md) · [Costs](docs/COST_ANALYSIS.md)
 
 </details>
 
