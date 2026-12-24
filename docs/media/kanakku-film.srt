@@ -1,0 +1,161 @@
+1
+00:00:01,000 --> 00:00:05,340
+Meet Meena. She runs a small
+tailoring shop in Chennai.
+
+2
+00:00:05,380 --> 00:00:11,260
+Some customers pay cash.
+Some pay by UPI. Some pay next week.
+
+3
+00:00:11,300 --> 00:00:13,420
+She has been earning for ten years.
+
+4
+00:00:13,460 --> 00:00:15,940
+But if a bank asks for proof of income…
+
+5
+00:00:15,980 --> 00:00:18,000
+…what does she show?
+
+6
+00:00:18,400 --> 00:00:23,130
+Millions of workers earn through cash,
+UPI, platforms and credit.
+
+7
+00:00:23,170 --> 00:00:26,560
+Their records are scattered everywhere.
+
+8
+00:00:26,600 --> 00:00:32,000
+The income exists.
+The financial identity is missing.
+
+9
+00:00:34,600 --> 00:00:39,350
+Introducing KANAKKU.
+Income intelligence for informal workers.
+
+10
+00:00:39,390 --> 00:00:44,000
+Four connected stages: capture,
+trust, intelligence and access.
+
+11
+00:00:46,200 --> 00:00:50,590
+One workspace shows what Meena earned,
+received, and is still owed.
+
+12
+00:00:50,630 --> 00:00:51,860
+She simply speaks.
+
+13
+00:00:59,700 --> 00:01:05,360
+One sentence becomes a complete record.
+
+14
+00:01:05,400 --> 00:01:09,460
+WhatsApp messages become
+drafts she confirms.
+
+15
+00:01:09,500 --> 00:01:11,560
+Every entry joins her history.
+
+16
+00:01:14,600 --> 00:01:21,440
+A worker records a payment of ₹400. The receipt,
+the bank and the customer all agree.
+
+17
+00:01:21,480 --> 00:01:24,290
+Add them up: ₹1,600?
+
+18
+00:01:24,330 --> 00:01:27,910
+No. Four observations,
+one payment, counted once.
+
+19
+00:01:27,950 --> 00:01:34,260
+KANAKKU links them by reference,
+amount and direction, and keeps every source.
+
+20
+00:01:34,300 --> 00:01:41,260
+Twelve checks explain why each entry holds up,
+or needs attention.
+
+21
+00:01:41,300 --> 00:01:48,260
+When a receipt says ₹2,100 but the
+claim says ₹2,150, the gap is flagged.
+
+22
+00:01:48,300 --> 00:01:52,000
+Occupation rules check deductions,
+quantities and rates.
+
+23
+00:01:54,400 --> 00:01:58,640
+Meet Nila. Twenty-two months,
+sixty-six records.
+
+24
+00:01:58,680 --> 00:02:03,820
+Nearly one lakh received,
+and ₹8,721 still to collect.
+
+25
+00:02:03,860 --> 00:02:07,160
+Her busiest months are April,
+October and November.
+
+26
+00:02:07,200 --> 00:02:09,890
+Every number opens the records behind it.
+
+27
+00:02:09,930 --> 00:02:14,000
+Thirty-eight records, ₹8,721 still due.
+
+28
+00:02:16,400 --> 00:02:21,960
+Her records become a
+portable financial passport.
+
+29
+00:02:22,000 --> 00:02:28,960
+With consent, she shares a
+time-limited view by QR.
+
+30
+00:02:29,000 --> 00:02:32,460
+And she can revoke access anytime.
+
+31
+00:02:32,500 --> 00:02:36,000
+She can also explore schemes
+and plan repayments.
+
+32
+00:02:36,400 --> 00:02:42,030
+Whisper, OCR and local language models,
+checked by deterministic financial rules.
+
+33
+00:02:42,070 --> 00:02:46,000
+Built on FastAPI and PostgreSQL.
+
+34
+00:02:46,400 --> 00:02:51,360
+Now Meena can record,
+prove and share her income, on her own terms.
+
+35
+00:02:51,400 --> 00:02:56,000
+KANAKKU. Making invisible income visible.
