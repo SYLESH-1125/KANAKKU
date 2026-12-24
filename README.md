@@ -4,6 +4,7 @@
 
 **Project Name:** KANNAKU
 
+
 ## Team Members
 
 | S.No | Name | Role | GitHub ID |
@@ -20,7 +21,7 @@ This repository is dedicated to the development of KANNAKU for the KHACK hackath
 All project development will take place within the official 24-hour hackathon duration.
 
 
-## Unified KANAKKU application (Stages 1–4)
+## Unified KANAKKU application (Stages 1â€“4)
 
 The unified product includes financial capture, evidence reconciliation and TrustGraph,
 income intelligence and reports, and consent-controlled Passport workflows.
