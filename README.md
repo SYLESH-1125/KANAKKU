@@ -232,7 +232,7 @@ A product about honest records should be honest about itself.
     <td align="center" width="25%"><a href="https://github.com/hema027"><img src="https://github.com/hema027.png?size=160" width="88" alt=""><br><b>Hemalatha S</b></a></td>
     <td align="center" width="25%"><a href="https://github.com/Sellamuthu2007"><img src="https://github.com/Sellamuthu2007.png?size=160" width="88" alt=""><br><b>Sellamuthu</b></a></td>
     <td align="center" width="25%"><a href="https://github.com/SanjayS-007"><img src="https://github.com/SanjayS-007.png?size=160" width="88" alt=""><br><b>Sanjay S</b></a></td>
-    <td align="center" width="25%"><a href="https://github.com/Mariamegha"><img src="https://github.com/Mariamegha.png?size=160" width="88" alt=""><br><b>Maria Megha L</b></a></td>
+    <td align="center" width="25%"><a href="https://github.com/Mariamegha"><img src="https://github.com/Mariamegha.png?size=350" width="200" alt=""><br><b>Maria Megha L</b></a></td>
   </tr>
 </table>
 
